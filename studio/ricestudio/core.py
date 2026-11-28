@@ -1,0 +1,920 @@
+"""Rice Studio backend: presets, snapshots, applying looks to KDE Plasma + kitty + zsh/starship.
+
+A preset is a folder:  presets/<id>/preset.json  (+ layout/ with panel & widget files, cli/ with raw configs,
+preview.png).  A restore point is the same thing, stored under backups/, so restoring = applying it.
+"""
+import hashlib, json, os, re, shutil, subprocess, time, uuid
+from datetime import datetime
+from pathlib import Path
+
+from . import palettes
+
+HOME = Path.home()
+CFG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "rice-studio"
+STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "rice-studio"
+PRESETS, BACKUPS, WALLS, THUMBS = DATA / "presets", STATE / "backups", DATA / "wallpapers", DATA / "thumbs"
+RES = Path(__file__).resolve().parent.parent / "data"
+APPLETSRC = CFG / "plasma-org.kde.plasma.desktop-appletsrc"
+PLASMASHELLRC = CFG / "plasmashellrc"
+KWINRC = CFG / "kwinrc"
+BREW_ZSH = Path("/home/linuxbrew/.linuxbrew/bin/zsh")
+MAX_BACKUPS = 25
+
+PARTS = {  # id -> (label, description)
+    "wallpaper": ("Wallpapers and lock screen", "Per-screen wallpaper and the lock screen image"),
+    "theme": ("Colours, icons and style", "Colour scheme, accent, Plasma style, icons, cursor, window borders"),
+    "layout": ("Panels, widgets and desktop icons", "Restarts the Plasma shell for a moment"),
+    "terminal": ("Terminal (kitty)", "Colours, font, transparency"),
+    "shell": ("Shell and prompt", "zsh setup and the starship prompt"),
+}
+
+for d in (PRESETS, BACKUPS, THUMBS):
+    d.mkdir(parents=True, exist_ok=True)
+
+
+# ---------------------------------------------------------------- shell helpers
+def run(cmd, timeout=40, check=False, input=None):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        if check:
+            raise RuntimeError(f"{cmd[0]}: {e}")
+        return subprocess.CompletedProcess(cmd, 127, "", str(e))
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd[:2])} failed: {(r.stderr or r.stdout).strip()}")
+    return r
+
+def plasma_js(script, timeout=20):
+    r = run(["qdbus-qt6", "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", script], timeout)
+    if r.returncode != 0:
+        raise RuntimeError("Plasma shell did not answer: " + (r.stderr or r.stdout).strip()[:200])
+    return r.stdout
+
+def kread(file, groups, key, default=""):
+    cmd = ["kreadconfig6", "--file", file]
+    for g in groups:
+        cmd += ["--group", g]
+    r = run(cmd + ["--key", key])
+    v = r.stdout.strip()
+    return v if v else default
+
+def kwrite(file, groups, key, value):
+    cmd = ["kwriteconfig6", "--file", file]
+    for g in groups:
+        cmd += ["--group", g]
+    if value is None:
+        cmd += ["--key", key, "--delete"]
+    else:
+        cmd += ["--key", key, str(value)]
+    run(cmd, check=True)
+
+
+# ---------------------------------------------------------------- screens
+def screens():
+    """Live screens from Plasma, cached so previews work when the shell is restarting."""
+    cache = STATE / "screens.json"
+    try:
+        out = plasma_js('var o=[];for(var i=0;i<screenCount;i++){var g=screenGeometry(i);'
+                        'o.push({i:i,x:g.x,y:g.y,w:g.width,h:g.height});}print(JSON.stringify(o));')
+        s = json.loads(out.strip())
+        if s:
+            cache.write_text(json.dumps(s))
+            return s
+    except Exception:
+        pass
+    if cache.exists():
+        return json.loads(cache.read_text())
+    return [{"i": 0, "x": 0, "y": 0, "w": 2560, "h": 1440}, {"i": 1, "x": 2560, "y": 0, "w": 3440, "h": 1440}]
+
+def screen_label(s):
+    wide = s["w"] / s["h"] > 2
+    return f"Screen {s['i'] + 1} · {'ultrawide' if wide else '16:9'} ({s['w']}×{s['h']})"
+
+
+# ---------------------------------------------------------------- wallpaper library
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+def wallpaper_library():
+    """Returns list of {id, name, group, std, wide, lock} – std/wide are file paths."""
+    items = []
+    if WALLS.exists():
+        for gdir in sorted(p for p in WALLS.iterdir() if p.is_dir()):
+            files = {f.name: f for f in gdir.iterdir() if f.suffix.lower() in IMG_EXT}
+            if "desktop-4k.png" in files:  # a full theme folder
+                items.append({"id": gdir.name, "name": gdir.name.replace("neutral-", "").title(), "group": "Rice themes",
+                              "std": str(files["desktop-4k.png"]), "wide": str(files.get("desktop-ultrawide.png", files["desktop-4k.png"])),
+                              "lock": str(files.get("lockscreen.png", files["desktop-4k.png"]))})
+                continue
+            names = sorted({re.sub(r"-(4k|ultrawide)$", "", f.stem) for f in files.values()})
+            for n in names:
+                std = next((f for f in files.values() if f.stem == n + "-4k"), None)
+                wide = next((f for f in files.values() if f.stem == n + "-ultrawide"), None)
+                one = std or wide or next((f for f in files.values() if f.stem == n), None)
+                if not one:
+                    continue
+                items.append({"id": f"{gdir.name}/{n}", "name": n.replace("-", " ").title(), "group": gdir.name.title(),
+                              "std": str(std or one), "wide": str(wide or one), "lock": str(std or one)})
+    pics = HOME / "Pictures/Wallpapers"
+    if pics.exists():
+        for f in sorted(pics.iterdir()):
+            if f.suffix.lower() in IMG_EXT:
+                items.append({"id": "file:" + str(f), "name": f.stem[:28], "group": "Your pictures",
+                              "std": str(f), "wide": str(f), "lock": str(f)})
+    return items
+
+def resolve_wallpaper(choice, screen=None, lock=False):
+    """choice = library id or 'file:/path'. Picks the ultrawide variant for wide screens."""
+    if not choice:
+        return None
+    lib = {i["id"]: i for i in wallpaper_library()}
+    if choice in lib:
+        it = lib[choice]
+        if lock:
+            return it["lock"]
+        return it["wide"] if screen and screen["w"] / screen["h"] > 2 else it["std"]
+    if choice.startswith("file:"):
+        return choice[5:]
+    return choice if os.path.isabs(choice) else None
+
+def thumbnail(path, width=480):
+    """Cached PNG thumbnail path (PNG so cairo can read it directly)."""
+    import gi
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+    p = Path(path)
+    if not p.exists():
+        return None
+    key = hashlib.sha1(f"{p}:{p.stat().st_mtime}:{width}".encode()).hexdigest()[:20]
+    t = THUMBS / f"{key}.png"
+    if not t.exists():
+        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(p), width, -1, True)
+        pb.savev(str(t), "png", [], [])
+    return str(t)
+
+
+# ---------------------------------------------------------------- theme discovery
+def _dirs(*paths):
+    return [Path(p).expanduser() for p in paths]
+
+def color_schemes():
+    out = {}
+    for d in _dirs("/usr/share/color-schemes", "~/.local/share/color-schemes"):
+        for f in sorted(d.glob("*.colors")) if d.exists() else []:
+            name = f.stem
+            for line in f.read_text(errors="ignore").splitlines():
+                if line.startswith("Name="):
+                    name = line[5:].strip()
+                    break
+            out[f.stem] = {"name": name, "path": str(f)}
+    return out
+
+def scheme_colors(scheme_id):
+    """Window/view/accent colours of a scheme, for drawing previews."""
+    info = color_schemes().get(scheme_id or "")
+    res = {"window": "#2a2e36", "window_fg": "#e6e6e6", "view": "#1f2228", "accent": "#3daee9", "header": "#2a2e36"}
+    if not info:
+        return res
+    group, vals = None, {}
+    for line in Path(info["path"]).read_text(errors="ignore").splitlines():
+        if line.startswith("["):
+            group = line.strip("[]")
+        elif "=" in line and group:
+            k, v = line.split("=", 1)
+            vals[(group, k.strip())] = v.strip()
+    def rgb(g, k):
+        v = vals.get((g, k))
+        if not v:
+            return None
+        try:
+            r, gg, b = [int(x) for x in v.split(",")[:3]]
+            return f"#{r:02x}{gg:02x}{b:02x}"
+        except ValueError:
+            return None
+    res["window"] = rgb("Colors:Window", "BackgroundNormal") or res["window"]
+    res["window_fg"] = rgb("Colors:Window", "ForegroundNormal") or res["window_fg"]
+    res["view"] = rgb("Colors:View", "BackgroundNormal") or res["view"]
+    res["accent"] = rgb("Colors:Selection", "BackgroundNormal") or res["accent"]
+    res["header"] = rgb("Colors:Header", "BackgroundNormal") or res["window"]
+    return res
+
+def icon_themes():
+    out = []
+    for d in _dirs("/usr/share/icons", "~/.local/share/icons", "~/.icons"):
+        if not d.exists():
+            continue
+        for t in sorted(d.iterdir()):
+            if (t / "index.theme").exists() and not (t / "cursors").exists() and t.name not in ("hicolor", "default", "locolor"):
+                out.append(t.name)
+    return sorted(set(out), key=str.lower)
+
+def cursor_themes():
+    out = []
+    for d in _dirs("/usr/share/icons", "~/.local/share/icons", "~/.icons"):
+        if d.exists():
+            out += [t.name for t in d.iterdir() if (t / "cursors").is_dir() and t.name != "default"]
+    return sorted(set(out), key=str.lower)
+
+def plasma_styles():
+    out = []
+    for d in _dirs("/usr/share/plasma/desktoptheme", "~/.local/share/plasma/desktoptheme"):
+        if d.exists():
+            out += [t.name for t in d.iterdir() if t.is_dir()]
+    return sorted(set(out), key=str.lower)
+
+def decorations():
+    """(library, theme) pairs: Breeze plus installed Aurorae themes."""
+    out = [("org.kde.breeze", "Breeze", "Breeze")]
+    for d in _dirs("/usr/share/aurorae/themes", "~/.local/share/aurorae/themes"):
+        if d.exists():
+            for t in sorted(d.iterdir()):
+                if t.is_dir():
+                    out.append(("org.kde.kwin.aurorae", "__aurorae__svg__" + t.name, t.name))
+    return out
+
+def monospace_fonts():
+    try:
+        import gi
+        gi.require_version("PangoCairo", "1.0")
+        from gi.repository import PangoCairo
+        fams = PangoCairo.FontMap.get_default().list_families()
+        names = sorted({f.get_name() for f in fams if f.is_monospace()} - {"Noto Color Emoji", "Twemoji", "Symbols Nerd Font Mono", "Monospace"})
+        return names or ["Fira Code"]
+    except Exception:
+        return ["Fira Code", "Hack", "Adwaita Mono", "Liberation Mono"]
+
+
+# ---------------------------------------------------------------- reading the live desktop
+def current_theme_state():
+    h = kread("kdeglobals", ["General"], "ColorSchemeHash")
+    scheme = kread("kdeglobals", ["General"], "ColorScheme")
+    if not scheme and h:
+        for sid, info in color_schemes().items():
+            if hashlib.sha1(Path(info["path"]).read_bytes()).hexdigest() == h:
+                scheme = sid
+                break
+    accent = kread("kdeglobals", ["General"], "AccentColor")
+    if accent and "," in accent:
+        r, g, b = [int(x) for x in accent.split(",")[:3]]
+        accent = f"#{r:02x}{g:02x}{b:02x}"
+    return {
+        "colorscheme": scheme or "BreezeLight",
+        "accent": accent or None,
+        "icons": kread("kdeglobals", ["Icons"], "Theme", "breeze"),
+        "plasma_style": kread("plasmarc", ["Theme"], "name", "default"),
+        "cursor": kread("kcminputrc", ["Mouse"], "cursorTheme", "breeze_cursors"),
+        "decoration": [kread("kwinrc", ["org.kde.kdecoration2"], "library", "org.kde.breeze"),
+                       kread("kwinrc", ["org.kde.kdecoration2"], "theme", "Breeze")],
+    }
+
+def current_wallpapers():
+    """{screen_index: image path} for the current activity."""
+    out = {}
+    try:
+        txt = plasma_js('var o={};for(const d of desktops()){d.currentConfigGroup=["Wallpaper","org.kde.image","General"];'
+                        'var im=d.readConfig("Image");if(im&&!(d.screen in o))o[d.screen]=String(im);}print(JSON.stringify(o));')
+        for k, v in json.loads(txt.strip()).items():
+            out[int(k)] = v.replace("file://", "")
+    except Exception:
+        pass
+    return out
+
+def current_lockscreen():
+    v = kread("kscreenlockerrc", ["Greeter", "Wallpaper", "org.kde.image", "General"], "Image")
+    return v.replace("file://", "") if v else None
+
+
+# ---------------------------------------------------------------- panel / widget layout parsing
+def parse_ini(text):
+    groups, cur = {}, None
+    for line in text.splitlines():
+        if line.startswith("[") and line.rstrip().endswith("]"):
+            cur = tuple(re.findall(r"\[([^\]]*)\]", line))
+            groups.setdefault(cur, {})
+        elif "=" in line and cur is not None:
+            k, v = line.split("=", 1)
+            groups[cur][k] = v
+    return groups
+
+LOC = {"3": "top", "4": "bottom", "5": "left", "6": "right"}
+NICE = {
+    "org.kde.plasma.kickoff": "App menu", "org.kde.plasma.kicker": "App menu", "org.kde.plasma.kickerdash": "App dashboard",
+    "org.kde.plasma.pager": "Desktop switcher", "org.kde.plasma.icontasks": "Taskbar (icons)",
+    "org.kde.plasma.taskmanager": "Taskbar", "org.kde.plasma.systemtray": "System tray",
+    "org.kde.plasma.digitalclock": "Clock", "org.kde.plasma.showdesktop": "Show desktop",
+    "org.kde.plasma.marginsseparator": "Spacer", "org.kde.plasma.panelspacer": "Spacer",
+    "org.kde.plasma.systemmonitor": "System monitor", "org.kde.plasma.systemmonitor.cpu": "CPU monitor",
+    "org.kde.plasma.systemmonitor.memory": "Memory monitor", "org.kde.plasma.weather": "Weather",
+    "org.kde.plasma.mediacontroller": "Media player", "luisbocanegra.audio.visualizer": "Audio visualizer",
+    "Solid.Square.Music": "Music widget", "org.kde.plasma.notes": "Notes", "org.kde.plasma.analogclock": "Analog clock",
+    "org.kde.plasma.folder": "Desktop", "org.kde.plasma.windowlist": "Window list", "org.kde.plasma.trash": "Trash",
+}
+
+def nice_name(plugin):
+    if plugin in NICE:
+        return NICE[plugin]
+    tail = plugin.split(".")[-1]
+    return re.sub(r"(?<!^)(?=[A-Z])", " ", tail).replace("-", " ").replace("_", " ").title()
+
+def parse_layout(appletsrc_text, shellrc_text="", screen_list=None):
+    """Summary used by the UI and preview: panels (with widget order) and desktop widgets with geometry."""
+    g = parse_ini(appletsrc_text)
+    sh = parse_ini(shellrc_text)
+    scr = {s["i"]: s for s in (screen_list or [])}
+    panels, desks = [], []
+    for key, vals in g.items():
+        if len(key) != 2 or key[0] != "Containments":
+            continue
+        cid, plugin = key[1], vals.get("plugin", "")
+        applets = {k[3]: v.get("plugin", "") for k, v in g.items()
+                   if len(k) == 4 and k[0] == "Containments" and k[1] == cid and k[2] == "Applets"}
+        screen = int(vals.get("lastScreen", "0") or 0)
+        if plugin == "org.kde.panel":
+            order = g.get(("Containments", cid, "General"), {}).get("AppletOrder", "")
+            ids = [i for i in order.split(";") if i in applets] or sorted(applets, key=int)
+            ids += [i for i in sorted(applets, key=int) if i not in ids]
+            view = sh.get(("PlasmaViews", f"Panel {cid}"), {})
+            thick = sh.get(("PlasmaViews", f"Panel {cid}", "Defaults"), {}).get("thickness", "44")
+            panels.append({"id": cid, "screen": screen, "location": LOC.get(vals.get("location", "4"), "bottom"),
+                           "thickness": int(float(thick)), "floating": view.get("floating", "1") == "1",
+                           "widgets": [{"plugin": applets[i], "name": nice_name(applets[i])} for i in ids]})
+        elif plugin in ("org.kde.plasma.folder", "org.kde.desktopcontainment"):
+            s = scr.get(screen)
+            geo = vals.get(f"ItemGeometries-{s['w']}x{s['h']}") if s else None
+            geo = geo or vals.get("ItemGeometriesHorizontal", "")
+            pos = {}
+            for m in re.finditer(r"Applet-(\d+):([\d.]+),([\d.]+),([\d.]+),([\d.]+)", geo):
+                pos[m.group(1)] = [float(m.group(j)) for j in range(2, 6)]
+            ws = [{"plugin": p, "name": nice_name(p), "geo": pos.get(i)} for i, p in sorted(applets.items(), key=lambda x: int(x[0]))]
+            desks.append({"id": cid, "screen": screen, "activity": vals.get("activityId", ""), "widgets": ws})
+    # Keep one desktop per screen (the one with the most widgets – other activities are rarely used)
+    best = {}
+    if scr:  # ignore leftovers from monitors that are no longer connected
+        desks = [d for d in desks if d["screen"] in scr]
+        panels = [p for p in panels if p["screen"] in scr]
+    for d in desks:
+        if d["screen"] not in best or len(d["widgets"]) > len(best[d["screen"]]["widgets"]):
+            best[d["screen"]] = d
+    return {"panels": sorted(panels, key=lambda p: p["screen"]), "desktops": [best[k] for k in sorted(best)]}
+
+def desktop_dir():
+    r = run(["xdg-user-dir", "DESKTOP"])
+    p = Path(r.stdout.strip() or HOME / "Desktop")
+    return p if p.exists() else HOME / "Desktop"
+
+
+# ---------------------------------------------------------------- presets
+def slug(name):
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "preset"
+    return f"{s}-{uuid.uuid4().hex[:6]}"
+
+def default_preset(name="New preset"):
+    pal = palettes.palette_copy("night")
+    return {
+        "version": 1, "name": name, "description": "", "created": datetime.now().isoformat(timespec="seconds"),
+        "desktop": {"wallpaper": {"all": "night", "screens": {}}, "lockscreen": "night",
+                    "colorscheme": "BreezeDark", "accent": pal["accent"], "icons": None, "plasma_style": "default",
+                    "cursor": None, "decoration": ["org.kde.breeze", "Breeze"]},
+        "terminal": {"mode": "generated", "colors": pal, "font": "Fira Code", "size": 12.5, "opacity": 0.92,
+                     "blur": 24, "padding": 14, "cursor_trail": True, "tabs": "powerline"},
+        "shell": {"mode": "generated", "zsh": True, "prompt": "informative", "show_user": True, "os_icon": True},
+        "layout": {"captured": False, "kwin": False},
+    }
+
+class Preset:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.data = json.loads((self.path / "preset.json").read_text())
+
+    id = property(lambda s: s.path.name)
+    name = property(lambda s: s.data.get("name", s.path.name))
+    is_backup = property(lambda s: s.path.parent == BACKUPS)
+
+    def save(self):
+        self.path.mkdir(parents=True, exist_ok=True)
+        tmp = self.path / "preset.json.tmp"
+        tmp.write_text(json.dumps(self.data, indent=2))
+        tmp.replace(self.path / "preset.json")
+
+    def layout_summary(self, screen_list=None):
+        a = self.path / "layout" / APPLETSRC.name
+        if not a.exists():
+            return None
+        s = self.path / "layout" / PLASMASHELLRC.name
+        return parse_layout(a.read_text(errors="ignore"), s.read_text(errors="ignore") if s.exists() else "", screen_list)
+
+    def desktop_icons(self):
+        d = self.path / "layout" / "Desktop"
+        return sorted(p.name for p in d.iterdir() if not p.name.startswith(".")) if d.exists() else []
+
+    @property
+    def preview(self):
+        p = self.path / "preview.png"
+        return p if p.exists() else None
+
+def list_presets():
+    out = []
+    for p in PRESETS.iterdir():
+        if (p / "preset.json").exists():
+            try:
+                out.append(Preset(p))
+            except Exception:
+                pass
+    order = {"night": 0, "day": 1, "moss": 2, "slate": 3}
+    return sorted(out, key=lambda p: (p.data.get("pinned_order", 50), order.get(p.data.get("builtin", ""), 9), p.name.lower()))
+
+def list_backups():
+    out = []
+    for p in BACKUPS.iterdir():
+        if (p / "preset.json").exists():
+            try:
+                out.append(Preset(p))
+            except Exception:
+                pass
+    return sorted(out, key=lambda p: p.data.get("created", ""), reverse=True)
+
+def find_preset(ref):
+    ps = list_presets()
+    for p in ps:
+        if p.id == ref or p.name.lower() == ref.lower():
+            return p
+    for p in ps:
+        if p.name.lower().startswith(ref.lower()):
+            return p
+    return None
+
+def new_preset(data):
+    p = Preset.__new__(Preset)
+    p.path = PRESETS / slug(data["name"])
+    p.data = data
+    p.save()
+    return p
+
+def duplicate(preset, name=None):
+    dest = PRESETS / slug(name or preset.name + " copy")
+    shutil.copytree(preset.path, dest)
+    p = Preset(dest)
+    p.data["name"] = name or preset.name + " copy"
+    p.data.pop("builtin", None)
+    p.data.pop("pinned_order", None)
+    p.data["created"] = datetime.now().isoformat(timespec="seconds")
+    p.save()
+    return p
+
+def delete(preset):
+    shutil.rmtree(preset.path)
+
+
+# ---------------------------------------------------------------- capturing the current desktop
+def capture_layout(dest):
+    """Copy panels/widgets/desktop-icon files into dest/layout."""
+    lay = Path(dest) / "layout"
+    if lay.exists():
+        shutil.rmtree(lay)
+    lay.mkdir(parents=True)
+    for f in (APPLETSRC, PLASMASHELLRC, KWINRC):
+        if f.exists():
+            shutil.copy2(f, lay / f.name)
+    dd, out = desktop_dir(), lay / "Desktop"
+    out.mkdir()
+    if dd.exists():
+        for f in dd.iterdir():  # launchers and small files only; big files are left where they are
+            if f.is_file() and (f.suffix in (".desktop", "") or f.name == ".directory") and f.stat().st_size < 1_000_000:
+                shutil.copy2(f, out / f.name)
+
+def capture_cli(dest):
+    cli = Path(dest) / "cli"
+    if cli.exists():
+        shutil.rmtree(cli)
+    cli.mkdir(parents=True)
+    k = CFG / "kitty"
+    if k.exists():
+        shutil.copytree(k, cli / "kitty", symlinks=False, ignore_dangling_symlinks=True)
+    present = []
+    for src, name in ((HOME / ".zshrc", "zshrc"), (CFG / "starship.toml", "starship.toml")):
+        if src.exists():
+            shutil.copy2(src, cli / name)
+            present.append(name)
+    (cli / "present.json").write_text(json.dumps(present))
+
+def capture_current(name, dest_root=PRESETS, description=""):
+    """Snapshot everything as a preset: theme values, wallpapers, raw kitty/zsh/starship files, layout."""
+    dest = Path(dest_root) / (slug(name) if dest_root == PRESETS else datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4])
+    dest.mkdir(parents=True)
+    walls = current_wallpapers()
+    th = current_theme_state()
+    first = next(iter(walls.values()), None)
+    data = default_preset(name)
+    data["description"] = description
+    data["desktop"].update(th)
+    data["desktop"]["wallpaper"] = {"all": "file:" + first if first else None,
+                                    "screens": {str(k): "file:" + v for k, v in walls.items()}}
+    lock = current_lockscreen()
+    data["desktop"]["lockscreen"] = "file:" + lock if lock else None
+    data["terminal"]["mode"] = "raw"
+    data["shell"]["mode"] = "raw"
+    data["layout"] = {"captured": True, "kwin": True, "captured_at": datetime.now().isoformat(timespec="seconds")}
+    data["screens"] = screens()
+    p = Preset.__new__(Preset)
+    p.path, p.data = dest, data
+    p.save()
+    capture_layout(dest)
+    capture_cli(dest)
+    return p
+
+def make_restore_point(reason):
+    p = capture_current("Restore point", BACKUPS, reason)
+    bs = list_backups()
+    for old in bs[MAX_BACKUPS:]:
+        if not old.data.get("keep"):
+            shutil.rmtree(old.path, ignore_errors=True)
+    return p
+
+
+# ---------------------------------------------------------------- generating configs
+def kitty_conf(t, use_zsh):
+    c = t["colors"]
+    acc = c.get("accent", c["color4"])
+    lines = ["# kitty.conf - generated by Rice Studio. Edit the preset in the app instead of this file.", ""]
+    if use_zsh and BREW_ZSH.exists():
+        lines.append(f"shell                       {BREW_ZSH} --login")
+    lines += [
+        f"font_family                 {t['font']}",
+        "symbol_map                  U+E000-U+F8FF,U+F0000-U+FFFFF Symbols Nerd Font Mono",
+        f"font_size                   {t['size']}",
+        "modify_font                 cell_height 112%",
+        "disable_ligatures           cursor",
+        f"window_padding_width        {t['padding']}",
+        "hide_window_decorations     yes",
+        f"background_opacity          {t['opacity']}",
+        f"background_blur             {t['blur']}",
+        "confirm_os_window_close     0",
+        "enable_audio_bell           no",
+        "cursor_shape                beam",
+        f"cursor_trail                {3 if t.get('cursor_trail') else 0}",
+        "scrollback_lines            20000",
+        "copy_on_select              clipboard",
+        "tab_bar_edge                top",
+        f"tab_bar_style               {t.get('tabs', 'powerline')}",
+        "tab_powerline_style         round",
+        "enabled_layouts             splits,tall,stack",
+        "map ctrl+shift+enter        launch --cwd=current --location=vsplit",
+        "map ctrl+shift+minus        launch --cwd=current --location=hsplit",
+        "allow_remote_control        socket-only",
+        "listen_on                   unix:@kitty-{kitty_pid}",
+        "", f"# colours: {c.get('name', 'custom')}",
+        f"background                  {c['background']}",
+        f"foreground                  {c['foreground']}",
+        f"cursor                      {c.get('cursor', c['foreground'])}",
+        f"selection_background        {c.get('selection_background', c['color8'])}",
+        "selection_foreground        none",
+        f"url_color                   {acc}",
+        f"active_border_color         {acc}",
+        f"inactive_border_color       {c['color8']}",
+        f"active_tab_background       {acc}",
+        f"active_tab_foreground       {c['background']}",
+        f"inactive_tab_background     {c['color0']}",
+        f"inactive_tab_foreground     {c['color8']}",
+        f"tab_bar_background          {c['background']}",
+    ]
+    lines += [f"color{i:<21} {c[f'color{i}']}" for i in range(16)]
+    return "\n".join(lines) + "\n"
+
+ICONS = {"os": "", "folder": "", "lock": "", "branch": "", "timer": "",
+         "python": "", "node": "", "rust": "", "tux": ""}
+
+def starship_toml(sh, colors):
+    c = colors
+    acc = c.get("accent", c["color4"])
+    style = sh.get("prompt", "informative")
+    mods = []
+    if sh.get("os_icon", True) and style != "minimal":
+        mods.append("$os")
+    if sh.get("show_user", True) and style in ("informative", "two-line"):
+        mods.append("$username")
+    mods.append("$directory")
+    mods += ["$git_branch", "$git_status"]
+    if style in ("informative", "two-line"):
+        mods += ["$python", "$nodejs", "$rust"]
+    mods.append("$cmd_duration")
+    fmt = "".join(mods) + ("$line_break" if style in ("two-line", "informative") else "") + "$character"
+    char = {"minimal": "›", "lean": "❯", "informative": "❯", "two-line": "╰─❯"}.get(style, "❯")
+    if style == "two-line":
+        fmt = "[╭─](fg:muted)" + fmt
+    os_sym = "".join(f'{k} = "{ICONS["os"] if k in ("Bazzite", "Fedora") else ICONS["tux"]} "\n'
+                     for k in ("Bazzite", "Fedora", "Linux", "Unknown"))
+    return f'''# starship.toml - generated by Rice Studio
+palette = "studio"
+add_newline = {"true" if style == "two-line" else "false"}
+format = """{fmt}"""
+
+[os]
+disabled = false
+style = "fg:accent"
+[os.symbols]
+{os_sym}
+[username]
+show_always = true
+style_user = "fg:muted"
+format = "[$user]($style) "
+
+[directory]
+style = "bold fg:accent2"
+truncation_length = 3
+truncate_to_repo = true
+read_only = " {ICONS['lock']}"
+format = "[{ICONS['folder']} $path]($style)[$read_only]($style) "
+
+[git_branch]
+symbol = "{ICONS['branch']} "
+style = "fg:green"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "fg:yellow"
+format = "([$all_status$ahead_behind]($style) )"
+
+[cmd_duration]
+min_time = 2000
+style = "fg:muted"
+format = "[{ICONS['timer']} $duration]($style) "
+
+[python]
+format = "[{ICONS['python']} $version]($style) "
+style = "fg:yellow"
+[nodejs]
+format = "[{ICONS['node']} $version]($style) "
+style = "fg:green"
+[rust]
+format = "[{ICONS['rust']} $version]($style) "
+style = "fg:red"
+
+[character]
+success_symbol = "[{char}](bold fg:accent)"
+error_symbol = "[{char}](bold fg:red)"
+
+[palettes.studio]
+accent = "{acc}"
+accent2 = "{c['color12']}"
+muted = "{c['color8']}"
+green = "{c['color2']}"
+yellow = "{c['color3']}"
+red = "{c['color1']}"
+'''
+
+
+# ---------------------------------------------------------------- applying
+def _apply_scheme(name):
+    r = run(["plasma-apply-colorscheme", name])
+    if "already" in (r.stdout + r.stderr).lower():  # force a reload so a changed accent shows up
+        alt = "BreezeClassic" if name != "BreezeClassic" else "BreezeDark"
+        run(["plasma-apply-colorscheme", alt])
+        r = run(["plasma-apply-colorscheme", name])
+    if r.returncode not in (0, None):
+        raise RuntimeError((r.stderr or r.stdout).strip())
+
+def _wait_for_plasma(timeout=25):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            plasma_js("print(1)", timeout=3)
+            time.sleep(1.0)
+            return True
+        except Exception:
+            time.sleep(0.6)
+    return False
+
+def apply_layout(preset, log):
+    lay = preset.path / "layout"
+    if not (lay / APPLETSRC.name).exists():
+        log("No saved layout in this preset, panels left alone")
+        return
+    log("Restarting the Plasma shell to load the panels and widgets…")
+    run(["systemctl", "--user", "stop", "plasma-plasmashell.service"], timeout=30)
+    try:
+        time.sleep(0.8)
+        shutil.copy2(lay / APPLETSRC.name, APPLETSRC)
+        if (lay / PLASMASHELLRC.name).exists():
+            shutil.copy2(lay / PLASMASHELLRC.name, PLASMASHELLRC)
+        dd = desktop_dir()
+        if (lay / "Desktop").exists():
+            dd.mkdir(exist_ok=True)
+            for f in (lay / "Desktop").iterdir():
+                shutil.copy2(f, dd / f.name)
+    finally:
+        r = run(["systemctl", "--user", "start", "plasma-plasmashell.service"], timeout=30)
+        if r.returncode != 0:
+            subprocess.Popen(["setsid", "-f", "plasmashell"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not _wait_for_plasma():
+        log("The Plasma shell is slow to come back; wallpapers may need a second apply")
+    if preset.data.get("layout", {}).get("kwin") and (lay / KWINRC.name).exists():
+        shutil.copy2(lay / KWINRC.name, KWINRC)
+        run(["qdbus-qt6", "org.kde.KWin", "/KWin", "reconfigure"])
+        log("Window manager settings restored")
+    log("Panels, widgets and desktop icons restored")
+
+def apply_wallpapers(d, log):
+    scr = screens()
+    w = d.get("wallpaper", {})
+    mapping = {}
+    for s in scr:
+        choice = w.get("screens", {}).get(str(s["i"])) or w.get("all")
+        path = resolve_wallpaper(choice, s)
+        if path and Path(path).exists():
+            mapping[s["i"]] = path
+    if mapping:
+        js = ("const m=" + json.dumps({str(k): "file://" + v for k, v in mapping.items()}) + ";"
+              "for (const d of desktops()) { const p = m[String(d.screen)]; if (!p) continue;"
+              " d.wallpaperPlugin='org.kde.image'; d.currentConfigGroup=['Wallpaper','org.kde.image','General'];"
+              " d.writeConfig('Image', p); d.writeConfig('FillMode', 2); }")
+        plasma_js(js)
+        log(f"Wallpaper set on {len(mapping)} screen(s)")
+    lock = resolve_wallpaper(d.get("lockscreen"), lock=True)
+    if lock and Path(lock).exists():
+        grp = ["Greeter", "Wallpaper", "org.kde.image", "General"]
+        kwrite("kscreenlockerrc", grp, "Image", "file://" + lock)
+        kwrite("kscreenlockerrc", grp, "PreviewImage", "file://" + lock)
+        log("Lock screen image set")
+
+def apply_theme(d, log):
+    cur = current_theme_state()
+    if d.get("plasma_style") and d["plasma_style"] != cur["plasma_style"]:
+        run(["plasma-apply-desktoptheme", d["plasma_style"]])
+        log(f"Plasma style: {d['plasma_style']}")
+    if d.get("colorscheme"):
+        if d.get("accent"):
+            kwrite("kdeglobals", ["General"], "AccentColor", d["accent"])
+            kwrite("kdeglobals", ["General"], "LastUsedCustomAccentColor", d["accent"])
+        else:
+            kwrite("kdeglobals", ["General"], "AccentColor", None)
+        _apply_scheme(d["colorscheme"])
+        log(f"Colour scheme: {d['colorscheme']}" + (f" with accent {d['accent']}" if d.get("accent") else ""))
+    if d.get("icons") and d["icons"] != cur["icons"]:
+        helper = next((p for p in ("/usr/libexec/plasma-changeicons", "/usr/lib/plasma-changeicons") if Path(p).exists()), None)
+        if helper:
+            run([helper, d["icons"]])
+        else:
+            kwrite("kdeglobals", ["Icons"], "Theme", d["icons"])
+        log(f"Icons: {d['icons']}")
+    if d.get("cursor") and d["cursor"] != cur["cursor"]:
+        run(["plasma-apply-cursortheme", d["cursor"]])
+        log(f"Cursor: {d['cursor']}")
+    dec = d.get("decoration")
+    if dec and list(dec) != cur["decoration"]:
+        kwrite("kwinrc", ["org.kde.kdecoration2"], "library", dec[0])
+        kwrite("kwinrc", ["org.kde.kdecoration2"], "theme", dec[1])
+        run(["qdbus-qt6", "org.kde.KWin", "/KWin", "reconfigure"])
+        log("Window borders updated")
+
+def _reload_kitty():
+    run(["pkill", "-USR1", "-x", "kitty"])
+
+def apply_terminal(preset, log):
+    t, sh = preset.data["terminal"], preset.data["shell"]
+    kdir = CFG / "kitty"
+    kdir.mkdir(parents=True, exist_ok=True)
+    if t.get("mode") == "raw":
+        src = preset.path / "cli" / "kitty"
+        if src.exists():
+            for f in src.rglob("*"):
+                rel = f.relative_to(src)
+                if f.is_dir():
+                    (kdir / rel).mkdir(parents=True, exist_ok=True)
+                else:
+                    tgt = kdir / rel
+                    if tgt.is_symlink():
+                        tgt.unlink()
+                    shutil.copy2(f, tgt)
+            log("Your saved kitty config restored")
+    else:
+        conf = kdir / "kitty.conf"
+        if conf.is_symlink():
+            conf.unlink()
+        conf.write_text(kitty_conf(t, sh.get("zsh") and sh.get("mode") != "raw"))
+        log(f"kitty: {t['colors'].get('name', 'custom')} · {t['font']} {t['size']}")
+    _reload_kitty()
+
+def apply_shell(preset, log):
+    sh = preset.data["shell"]
+    if sh.get("mode") == "raw":
+        cli = preset.path / "cli"
+        present = json.loads((cli / "present.json").read_text()) if (cli / "present.json").exists() else []
+        for name, tgt in (("zshrc", HOME / ".zshrc"), ("starship.toml", CFG / "starship.toml")):
+            if name in present:
+                shutil.copy2(cli / name, tgt)
+            elif tgt.exists() and "Rice Studio" in tgt.read_text(errors="ignore")[:400]:
+                tgt.unlink()  # this preset had no such file - remove the one we generated
+        log("Your saved shell files restored")
+        return
+    (CFG / "starship.toml").write_text(starship_toml(sh, preset.data["terminal"]["colors"]))
+    if sh.get("zsh"):
+        z = HOME / ".zshrc"
+        src = (RES / "zshrc").read_text()
+        if z.exists() and "Rice Studio" not in z.read_text(errors="ignore")[:400] and "rice edition" not in z.read_text(errors="ignore")[:200]:
+            shutil.copy2(z, HOME / f".zshrc.before-rice-studio")
+        z.write_text("# Managed by Rice Studio\n" + src)
+        if not BREW_ZSH.exists():
+            log("Note: zsh is not installed yet (brew install zsh zsh-autosuggestions zsh-syntax-highlighting)")
+    log(f"Prompt: {sh.get('prompt', 'informative')}")
+
+def apply(preset, parts=None, log=print, restore_point=True):
+    parts = set(parts or PARTS)
+    if preset.data["terminal"].get("mode") == "raw" or preset.data["shell"].get("mode") == "raw":
+        pass
+    if "layout" in parts and not preset.data.get("layout", {}).get("captured"):
+        parts.discard("layout")
+    if restore_point:
+        log("Saving a restore point first…")
+        make_restore_point(f"Before applying {preset.name}")
+    errors = []
+    steps = [("layout", lambda: apply_layout(preset, log)),  # first: it replaces wallpaper config too
+             ("wallpaper", lambda: apply_wallpapers(preset.data["desktop"], log)),
+             ("theme", lambda: apply_theme(preset.data["desktop"], log)),
+             ("terminal", lambda: apply_terminal(preset, log)),
+             ("shell", lambda: apply_shell(preset, log))]
+    for part, fn in steps:
+        if part in parts:
+            try:
+                fn()
+            except Exception as e:
+                errors.append(f"{PARTS[part][0]}: {e}")
+                log(f"Problem with {PARTS[part][0].lower()}: {e}")
+    if not preset.is_backup:
+        (STATE / "current").write_text(preset.id)
+    log("Done" if not errors else f"Done with {len(errors)} problem(s)")
+    return errors
+
+def current_preset_id():
+    f = STATE / "current"
+    return f.read_text().strip() if f.exists() else None
+
+
+# ---------------------------------------------------------------- schedule (systemd user timer)
+SCHED = STATE / "schedule.json"
+UNIT_DIR = CFG / "systemd/user"
+
+def load_schedule():
+    if SCHED.exists():
+        return json.loads(SCHED.read_text())
+    return {"enabled": False, "slots": [{"time": "07:00", "preset": "day"}, {"time": "17:00", "preset": "slate"},
+                                         {"time": "21:00", "preset": "night"}]}
+
+def save_schedule(s, launcher):
+    SCHED.write_text(json.dumps(s, indent=2))
+    UNIT_DIR.mkdir(parents=True, exist_ok=True)
+    svc, tmr = UNIT_DIR / "rice-studio.service", UNIT_DIR / "rice-studio.timer"
+    if not s["enabled"] or not s["slots"]:
+        run(["systemctl", "--user", "disable", "--now", "rice-studio.timer"])
+        return
+    svc.write_text(f"[Unit]\nDescription=Rice Studio scheduled look\nAfter=plasma-plasmashell.service\n\n"
+                   f"[Service]\nType=oneshot\nExecStart={launcher} apply-scheduled\n")
+    cal = "\n".join(f"OnCalendar=*-*-* {x['time']}:00" for x in s["slots"])
+    tmr.write_text(f"[Unit]\nDescription=Rice Studio schedule\n\n[Timer]\n{cal}\nOnStartupSec=20\nPersistent=true\n\n"
+                   f"[Install]\nWantedBy=timers.target\n")
+    run(["systemctl", "--user", "daemon-reload"])
+    run(["systemctl", "--user", "enable", "--now", "rice-studio.timer"])
+
+def scheduled_preset(now=None):
+    s = load_schedule()
+    if not s["slots"]:
+        return None
+    now = now or datetime.now().strftime("%H:%M")
+    slots = sorted(s["slots"], key=lambda x: x["time"])
+    pick = slots[-1]
+    for x in slots:
+        if x["time"] <= now:
+            pick = x
+    return pick["preset"]
+
+def preset_by_builtin_or_id(ref):
+    for p in list_presets():
+        if p.id == ref or p.data.get("builtin") == ref:
+            return p
+    return find_preset(ref)
+
+
+# ---------------------------------------------------------------- first run
+def ensure_builtins():
+    have = {p.data.get("builtin") for p in list_presets()}
+    defs = [("night", "Night", "night", "BreezeDark", "night"),
+            ("day", "Day", "day", "BreezeLight", "day"),
+            ("moss", "Moss", "neutral-moss", "BreezeDark", "neutral-moss"),
+            ("slate", "Slate", "neutral-slate", "BreezeDark", "neutral-slate")]
+    for i, (bid, name, wall, scheme, pal) in enumerate(defs):
+        if bid in have:
+            continue
+        d = default_preset(name)
+        d["builtin"] = bid
+        d["pinned_order"] = 10 + i
+        colors = palettes.palette_copy(pal)
+        d["desktop"].update({"wallpaper": {"all": wall, "screens": {}}, "lockscreen": wall,
+                             "colorscheme": scheme, "accent": colors["accent"]})
+        d["terminal"]["colors"] = colors
+        d["description"] = {"night": "Deep black for the OLED, cool blue accent", "day": "Light fjord blues for daytime",
+                            "moss": "Muted greens, easy any time", "slate": "Warm sand on slate, good for evenings"}[bid]
+        new_preset(d)
+    if not any(p.data.get("builtin") == "original" for p in list_presets()):
+        p = capture_current("My desktop (original)", description="Snapshot of your setup before Rice Studio")
+        p.data["builtin"] = "original"
+        p.data["pinned_order"] = 0
+        p.save()

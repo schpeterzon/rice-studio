@@ -1,0 +1,1125 @@
+"""Rice Studio – GTK4/libadwaita front end."""
+import copy, os, shutil, subprocess, sys, threading
+from datetime import datetime
+from pathlib import Path
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+from . import core, palettes, render
+
+APP_ID = "dev.rice.Studio"
+
+CSS = """
+.preset-card { border-radius: 16px; padding: 0; }
+.preset-card picture { border-radius: 16px 16px 0 0; }
+.preset-card .card-body { padding: 12px 14px 14px 14px; }
+.preset-title { font-weight: 700; font-size: 1.08em; }
+.badge { background: alpha(@accent_bg_color, 0.9); color: @accent_fg_color; border-radius: 99px;
+         padding: 2px 10px; font-size: 0.8em; font-weight: 700; margin: 10px; }
+.chip { background: alpha(currentColor, 0.08); border-radius: 99px; padding: 1px 9px; font-size: 0.82em; }
+.wall-btn { padding: 4px; border-radius: 12px; }
+.wall-btn picture { border-radius: 9px; }
+.wall-btn.selected { box-shadow: inset 0 0 0 3px @accent_color; background: alpha(@accent_color, 0.15); }
+.palette-btn { padding: 6px; border-radius: 12px; }
+.palette-btn.selected { box-shadow: inset 0 0 0 3px @accent_color; }
+.preview-frame { border-radius: 14px; background: #15171b; }
+.section-hint { opacity: 0.7; }
+.log-view { font-family: monospace; font-size: 0.9em; }
+"""
+
+def rgba(hexstr):
+    c = Gdk.RGBA()
+    c.parse(hexstr or "#000000")
+    return c
+
+def rgba_hex(c):
+    return "#{:02x}{:02x}{:02x}".format(int(c.red * 255), int(c.green * 255), int(c.blue * 255))
+
+def bg(fn, done=None):
+    """Run fn in a thread, call done(result, error) on the main loop."""
+    def work():
+        try:
+            res, err = fn(), None
+        except Exception as e:
+            res, err = None, e
+        if done:
+            GLib.idle_add(lambda: (done(res, err), False)[1])
+    threading.Thread(target=work, daemon=True).start()
+
+def icon_button(icon, tooltip, cb=None, css=("flat",)):
+    b = Gtk.Button(icon_name=icon, tooltip_text=tooltip)
+    for c in css:
+        b.add_css_class(c)
+    if cb:
+        b.connect("clicked", lambda *_: cb())
+    return b
+
+def label(text, css=(), xalign=0, wrap=False, **kw):
+    l = Gtk.Label(label=text, xalign=xalign, wrap=wrap, **kw)
+    for c in css:
+        l.add_css_class(c)
+    return l
+
+
+# ====================================================================== drawing widgets
+class DesktopPreview(Gtk.DrawingArea):
+    def __init__(self, get_preset):
+        super().__init__(hexpand=True)
+        self.get_preset = get_preset
+        self.layout_cache = None
+        self.set_content_height(250)
+        self.set_draw_func(self._draw)
+
+    def invalidate_layout(self):
+        self.layout_cache = None
+        self.queue_draw()
+
+    def _draw(self, area, cr, w, h):
+        p = self.get_preset()
+        if not p:
+            return
+        if self.layout_cache is None:
+            self.layout_cache = p.layout_summary(core.screens()) or False
+        render.draw_desktop(cr, w, h, p, core.screens(), self.layout_cache or None)
+
+class TerminalPreview(Gtk.DrawingArea):
+    def __init__(self, get_preset):
+        super().__init__(hexpand=True, vexpand=True)
+        self.get_preset = get_preset
+        self.set_content_height(250)
+        self.set_draw_func(self._draw)
+
+    def _draw(self, area, cr, w, h):
+        p = self.get_preset()
+        if p:
+            m = 14
+            render.draw_terminal(cr, m, m, w - 2 * m, h - 2 * m, p, scale=max(0.6, min(1.15, (h - 2 * m) / 230)))
+
+class Swatch(Gtk.DrawingArea):
+    def __init__(self, pal):
+        super().__init__()
+        self.pal = pal
+        self.set_size_request(118, 52)
+        self.set_draw_func(self._draw)
+
+    def _draw(self, a, cr, w, h):
+        p = self.pal
+        render.rrect(cr, 0, 0, w, h, 9)
+        cr.set_source_rgba(*render.hex2rgb(p["background"]))
+        cr.fill()
+        for i, k in enumerate(["color1", "color2", "color3", "color4", "color5", "color6"]):
+            cr.set_source_rgba(*render.hex2rgb(p[k]))
+            render.rrect(cr, 8 + i * ((w - 16) / 6), h - 18, (w - 16) / 6 - 3, 10, 3)
+            cr.fill()
+        render.text(cr, p["name"], 8, 6, 12, p["foreground"], bold=True, maxw=w - 14)
+
+
+# ====================================================================== preset card
+class PresetCard(Gtk.Box):
+    def __init__(self, win, preset):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, width_request=330)
+        self.add_css_class("card")
+        self.add_css_class("preset-card")
+        self.win, self.preset = win, preset
+        ov = Gtk.Overlay()
+        if preset.preview:
+            pic = Gtk.Picture.new_for_filename(str(preset.preview))
+        else:
+            pic = Gtk.Picture()
+        pic.set_content_fit(Gtk.ContentFit.COVER)
+        pic.set_size_request(330, 140)
+        pic.set_can_shrink(True)
+        ov.set_child(pic)
+        if preset.id == core.current_preset_id():
+            b = label("In use", ("badge",), halign=Gtk.Align.START, valign=Gtk.Align.START)
+            ov.add_overlay(b)
+        self.append(ov)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        body.add_css_class("card-body")
+        body.append(label(preset.name, ("preset-title",), ellipsize=3))
+        if preset.data.get("description"):
+            body.append(label(preset.data["description"], ("dim-label",), ellipsize=3))
+        chips = Gtk.Box(spacing=6)
+        d = preset.data
+        tags = []
+        if d.get("layout", {}).get("captured"):
+            tags.append("Panels and widgets")
+        tags.append("Own kitty config" if d["terminal"].get("mode") == "raw" else d["terminal"]["colors"].get("name", "Custom"))
+        tags.append(core.color_schemes().get(d["desktop"].get("colorscheme") or "", {}).get("name", d["desktop"].get("colorscheme") or ""))
+        for t in tags[:3]:
+            chips.append(label(t, ("chip",)))
+        body.append(chips)
+
+        row = Gtk.Box(spacing=6, margin_top=6)
+        apply_b = Gtk.Button()
+        apply_b.set_child(Adw.ButtonContent(icon_name="object-select-symbolic", label="Apply"))
+        apply_b.add_css_class("suggested-action")
+        apply_b.add_css_class("pill")
+        apply_b.connect("clicked", lambda *_: win.ask_apply(preset))
+        row.append(apply_b)
+        edit_b = Gtk.Button()
+        edit_b.set_child(Adw.ButtonContent(icon_name="document-edit-symbolic", label="Customize"))
+        edit_b.add_css_class("pill")
+        edit_b.connect("clicked", lambda *_: win.open_editor(preset))
+        row.append(edit_b)
+        spacer = Gtk.Box(hexpand=True)
+        row.append(spacer)
+        menu = Gio.Menu()
+        menu.append("Duplicate", f"win.duplicate::{preset.id}")
+        menu.append("Rename", f"win.rename::{preset.id}")
+        menu.append("Open folder", f"win.open-folder::{preset.id}")
+        menu.append("Delete", f"win.delete::{preset.id}")
+        mb = Gtk.MenuButton(icon_name="view-more-symbolic", menu_model=menu, tooltip_text="More")
+        mb.add_css_class("flat")
+        row.append(mb)
+        body.append(row)
+        self.append(body)
+
+
+# ====================================================================== editor
+class Editor(Adw.NavigationPage):
+    def __init__(self, win, preset):
+        super().__init__(title=preset.name, tag="editor")
+        self.win = win
+        self.orig = preset
+        self.work = core.Preset.__new__(core.Preset)
+        self.work.path, self.work.data = preset.path, copy.deepcopy(preset.data)
+        self.dirty = False
+        self.set_can_pop(False)
+
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar(show_back_button=False)
+        back = icon_button("go-previous-symbolic", "Back to presets", self.on_back)
+        hb.pack_start(back)
+        self.title = Adw.WindowTitle(title=preset.name, subtitle="Customize")
+        hb.set_title_widget(self.title)
+        self.save_apply = Gtk.Button(label="Save and apply")
+        self.save_apply.connect("clicked", lambda *_: self.save(apply=True))
+        self.save_b = Gtk.Button(label="Save")
+        self.save_b.add_css_class("suggested-action")
+        self.save_b.connect("clicked", lambda *_: self.save())
+        hb.pack_end(self.save_apply)
+        hb.pack_end(self.save_b)
+        tv.add_top_bar(hb)
+
+        paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True, position=700,
+                          shrink_start_child=False, shrink_end_child=False)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=14, margin_end=8, margin_top=10, margin_bottom=14)
+        left.append(label("Desktop preview", ("heading",)))
+        f1 = Gtk.Frame()
+        f1.add_css_class("preview-frame")
+        self.dprev = DesktopPreview(lambda: self.work)
+        f1.set_child(self.dprev)
+        left.append(f1)
+        left.append(label("Terminal and prompt", ("heading",)))
+        f2 = Gtk.Frame()
+        f2.add_css_class("preview-frame")
+        self.tprev = TerminalPreview(lambda: self.work)
+        f2.set_child(self.tprev)
+        left.append(f2)
+        left.append(label("Previews are drawn from your real screen arrangement. Clock, apps and window contents are placeholders.",
+                          ("caption", "dim-label"), wrap=True))
+        paned.set_start_child(left)
+
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=480)
+        self.stack = Adw.ViewStack(vexpand=True)
+        sw = Adw.InlineViewSwitcher(stack=self.stack, margin_top=10, margin_start=12, margin_end=12, margin_bottom=4)
+        sw.set_display_mode(Adw.InlineViewSwitcherDisplayMode.BOTH)
+        right.append(sw)
+        right.append(self.stack)
+        paned.set_end_child(right)
+        tv.set_content(paned)
+        self.set_child(tv)
+
+        self._build_wallpaper()
+        self._build_look()
+        self._build_terminal()
+        self._build_shell()
+        self._build_layout()
+
+    # ------------------------------------------------------------------ helpers
+    def changed(self, layout=False):
+        self.dirty = True
+        self.title.set_subtitle("Unsaved changes")
+        if layout:
+            self.dprev.invalidate_layout()
+        self.dprev.queue_draw()
+        self.tprev.queue_draw()
+
+    def _page(self, name, title, icon):
+        page = Adw.PreferencesPage()
+        self.stack.add_titled_with_icon(page, name, title, icon)
+        return page
+
+    def _combo(self, group, title, items, current, on_change, subtitle=None):
+        """items: list of (value, label)."""
+        row = Adw.ComboRow(title=title)
+        if subtitle:
+            row.set_subtitle(subtitle)
+        row.set_model(Gtk.StringList.new([l for _, l in items]))
+        vals = [v for v, _ in items]
+        row.set_selected(vals.index(current) if current in vals else 0)
+        row.connect("notify::selected", lambda r, _: on_change(vals[r.get_selected()]))
+        row.set_enable_search(len(items) > 12)
+        group.add(row)
+        return row
+
+    def _color_row(self, group, title, getter, setter):
+        row = Adw.ActionRow(title=title)
+        btn = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER)
+        btn.set_rgba(rgba(getter()))
+        def on(b, _):
+            setter(rgba_hex(b.get_rgba()))
+            self.changed()
+        btn.connect("notify::rgba", on)
+        row.add_suffix(btn)
+        row.set_activatable_widget(btn)
+        group.add(row)
+        btn._row = row
+        return btn
+
+    # ------------------------------------------------------------------ wallpaper page
+    def _build_wallpaper(self):
+        page = self._page("wallpaper", "Wallpaper", "image-x-generic-symbolic")
+        d = self.work.data["desktop"]
+        g = Adw.PreferencesGroup(title="Where should the picture go?",
+                                 description="Choose a target, then click a wallpaper. Ultrawide screens automatically get the 21:9 version.")
+        self.target = Adw.ToggleGroup(margin_top=6)
+        self.target.add(Adw.Toggle(label="All screens", name="all"))
+        for s in core.screens():
+            self.target.add(Adw.Toggle(label=f"Screen {s['i'] + 1}", name=str(s["i"]), tooltip=core.screen_label(s)))
+        self.target.add(Adw.Toggle(label="Lock screen", name="lock"))
+        self.target.set_active_name("all")
+        self.target.connect("notify::active-name", lambda *_: self._refresh_wall_selection())
+        g.add(self.target)
+        self.wall_status = Adw.ActionRow(title="Current choice")
+        self.reset_screen = Gtk.Button(label="Same as all screens", valign=Gtk.Align.CENTER)
+        self.reset_screen.add_css_class("flat")
+        self.reset_screen.connect("clicked", lambda *_: self._set_wall(None))
+        self.wall_status.add_suffix(self.reset_screen)
+        g.add(self.wall_status)
+        add = Gtk.Button(valign=Gtk.Align.CENTER)
+        add.set_child(Adw.ButtonContent(icon_name="list-add-symbolic", label="Use my own picture…"))
+        add.connect("clicked", lambda *_: self._pick_file())
+        add.add_css_class("flat")
+        g.set_header_suffix(add)
+        page.add(g)
+
+        self.wall_buttons = {}
+        groups = {}
+        for it in core.wallpaper_library():
+            groups.setdefault(it["group"], []).append(it)
+        for gname, items in groups.items():
+            pg = Adw.PreferencesGroup(title=gname)
+            fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6, min_children_per_line=3,
+                             column_spacing=6, row_spacing=6, homogeneous=True)
+            for it in items:
+                b = Gtk.Button(tooltip_text=it["name"])
+                b.add_css_class("flat")
+                b.add_css_class("wall-btn")
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
+                pic.set_size_request(132, 74)
+                box.append(pic)
+                box.append(label(it["name"], ("caption",), xalign=0.5, ellipsize=3))
+                b.set_child(box)
+                b.connect("clicked", lambda _b, i=it["id"]: self._set_wall(i))
+                fb.append(Adw.Clamp(maximum_size=170, tightening_threshold=170, child=b))
+                self.wall_buttons[it["id"]] = b
+                self._load_thumb(pic, it["std"])
+                pic.set_size_request(150, 84)
+            pg.add(fb)
+            page.add(pg)
+        self._refresh_wall_selection()
+
+    def _load_thumb(self, pic, path):
+        bg(lambda: core.thumbnail(path, 360), lambda t, e: t and pic.set_filename(t))
+
+    def _current_wall_choice(self):
+        d = self.work.data["desktop"]
+        t = self.target.get_active_name()
+        if t == "all":
+            return d["wallpaper"].get("all"), False
+        if t == "lock":
+            return d.get("lockscreen"), False
+        own = d["wallpaper"].get("screens", {}).get(t)
+        return own or d["wallpaper"].get("all"), not own
+
+    def _choice_name(self, choice):
+        if not choice:
+            return "None"
+        lib = {i["id"]: i["name"] for i in core.wallpaper_library()}
+        return lib.get(choice) or Path(choice.replace("file:", "")).name
+
+    def _refresh_wall_selection(self):
+        choice, inherited = self._current_wall_choice()
+        for cid, b in self.wall_buttons.items():
+            (b.add_css_class if cid == choice else b.remove_css_class)("selected")
+        t = self.target.get_active_name()
+        self.wall_status.set_subtitle(self._choice_name(choice) + ("  (same as all screens)" if inherited and t not in ("all", "lock") else ""))
+        self.reset_screen.set_visible(t not in ("all", "lock") and not inherited)
+
+    def _set_wall(self, choice):
+        d = self.work.data["desktop"]
+        t = self.target.get_active_name()
+        if t == "all":
+            d["wallpaper"]["all"] = choice
+            d["wallpaper"]["screens"] = {}  # one click on "all" really means all
+        elif t == "lock":
+            d["lockscreen"] = choice
+        else:
+            scr = d["wallpaper"].setdefault("screens", {})
+            if choice is None:
+                scr.pop(t, None)
+            else:
+                scr[t] = choice
+        self._refresh_wall_selection()
+        self.changed()
+
+    def _pick_file(self):
+        dlg = Gtk.FileDialog(title="Choose a wallpaper")
+        f = Gtk.FileFilter()
+        f.set_name("Images")
+        for m in ("image/png", "image/jpeg", "image/webp"):
+            f.add_mime_type(m)
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(f)
+        dlg.set_filters(store)
+        def done(d, res):
+            try:
+                gf = d.open_finish(res)
+            except GLib.Error:
+                return
+            self._set_wall("file:" + gf.get_path())
+        dlg.open(self.win, None, done)
+
+    # ------------------------------------------------------------------ look page
+    def _build_look(self):
+        page = self._page("look", "Look", "applications-graphics-symbolic")
+        d = self.work.data["desktop"]
+        g = Adw.PreferencesGroup(title="Colours", description="The colour scheme paints windows and panels; the accent is used for highlights.")
+        schemes = core.color_schemes()
+        items = sorted(((k, v["name"]) for k, v in schemes.items()), key=lambda x: x[1].lower())
+        def set_scheme(v):
+            d["colorscheme"] = v
+            self.changed()
+        self._combo(g, "Colour scheme", items, d.get("colorscheme"), set_scheme)
+        acc_sw = Adw.SwitchRow(title="Custom accent colour", subtitle="Off = use the colour scheme's own accent",
+                               active=bool(d.get("accent")))
+        g.add(acc_sw)
+        self.acc_btn = self._color_row(g, "Accent", lambda: d.get("accent") or core.scheme_colors(d.get("colorscheme"))["accent"],
+                                       lambda v: d.__setitem__("accent", v))
+        self.acc_btn._row.set_sensitive(bool(d.get("accent")))
+        def on_acc(sw, _):
+            self.acc_btn._row.set_sensitive(sw.get_active())
+            d["accent"] = rgba_hex(self.acc_btn.get_rgba()) if sw.get_active() else None
+            self.changed()
+        acc_sw.connect("notify::active", on_acc)
+        page.add(g)
+
+        g2 = Adw.PreferencesGroup(title="Style", description="“Keep current” leaves that part exactly as it is on your desktop.")
+        keep = [(None, "Keep current")]
+        def setter(key):
+            def f(v):
+                d[key] = v
+                self.changed()
+            return f
+        self._combo(g2, "Plasma style", keep + [(s, s) for s in core.plasma_styles()], d.get("plasma_style"), setter("plasma_style"),
+                    subtitle="Panels and popups. “default” = Breeze, follows the colour scheme")
+        self._combo(g2, "Icons", keep + [(s, s) for s in core.icon_themes()], d.get("icons"), setter("icons"))
+        self._combo(g2, "Cursor", keep + [(s, s) for s in core.cursor_themes()], d.get("cursor"), setter("cursor"))
+        decs = core.decorations()
+        cur = d.get("decoration")
+        dec_items = keep + [((lib, th), nm) for lib, th, nm in decs]
+        if cur and tuple(cur) not in [v for v, _ in dec_items]:
+            dec_items.append((tuple(cur), cur[1].replace("__aurorae__svg__", "")))
+        self._combo(g2, "Window borders", dec_items, tuple(cur) if cur else None,
+                    lambda v: (d.__setitem__("decoration", list(v) if v else None), self.changed()))
+        page.add(g2)
+
+    # ------------------------------------------------------------------ terminal page
+    def _build_terminal(self):
+        self.term_page = self._page("terminal", "Terminal", "utilities-terminal-symbolic")
+        self._fill_terminal()
+
+    def _clear(self, page):
+        for g in list(getattr(page, "_groups", [])):
+            page.remove(g)
+        page._groups = []
+
+    def _add(self, page, g):
+        page.add(g)
+        page._groups = getattr(page, "_groups", []) + [g]
+
+    def _raw_banner(self, page, what, on_convert):
+        g = Adw.PreferencesGroup()
+        st = Adw.StatusPage(icon_name="document-save-symbolic", title=f"Your own {what}, saved as-is",
+                            description=f"This preset restores the exact {what} files it captured. "
+                                        "Make it editable to pick colours, fonts and styles here instead.")
+        st.add_css_class("compact")
+        b = Gtk.Button(label="Make editable", halign=Gtk.Align.CENTER)
+        b.add_css_class("pill")
+        b.add_css_class("suggested-action")
+        b.connect("clicked", lambda *_: on_convert())
+        st.set_child(b)
+        g.add(st)
+        self._add(page, g)
+
+    def _fill_terminal(self):
+        page = self.term_page
+        self._clear(page)
+        t = self.work.data["terminal"]
+        if t.get("mode") == "raw":
+            def conv():
+                t["mode"] = "generated"
+                t.setdefault("colors", palettes.palette_copy("night"))
+                self.changed()
+                self._fill_terminal()
+            self._raw_banner(page, "kitty config", conv)
+            return
+        g = Adw.PreferencesGroup(title="Colour palette", description="Start from a palette, then fine-tune below.")
+        fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3, min_children_per_line=2,
+                         column_spacing=6, row_spacing=6, homogeneous=True)
+        self.pal_buttons = {}
+        for pid, pal in palettes.all_palettes().items():
+            b = Gtk.Button(tooltip_text=pal["name"])
+            b.add_css_class("flat")
+            b.add_css_class("palette-btn")
+            b.set_child(Swatch(pal))
+            b.connect("clicked", lambda _b, p=pid: self._set_palette(p))
+            fb.append(Adw.Clamp(maximum_size=150, tightening_threshold=150, child=b))
+            self.pal_buttons[pid] = b
+        g.add(fb)
+        self._add(page, g)
+        self._mark_palette()
+
+        c = t["colors"]
+        g2 = Adw.PreferencesGroup(title="Fine-tune colours")
+        for key, title in (("background", "Background"), ("foreground", "Text"), ("accent", "Accent (tabs, borders, prompt)"),
+                           ("cursor", "Cursor")):
+            self._color_row(g2, title, lambda k=key: c.get(k, c["foreground"]), lambda v, k=key: (c.__setitem__(k, v), c.__setitem__("name", "Custom")))
+        self._add(page, g2)
+
+        g3 = Adw.PreferencesGroup(title="Text and window")
+        fonts = core.monospace_fonts()
+        if t["font"] not in fonts:
+            fonts.insert(0, t["font"])
+        self._combo(g3, "Font", [(f, f) for f in fonts], t["font"], lambda v: (t.__setitem__("font", v), self.changed()))
+        for key, title, lo, hi, step, dig, sub in (
+                ("size", "Font size", 8, 24, 0.5, 1, None),
+                ("opacity", "Opacity", 0.5, 1, 0.02, 2, "Lower = more see-through"),
+                ("blur", "Background blur", 0, 64, 2, 0, "Blurs what is behind a see-through window"),
+                ("padding", "Padding", 0, 40, 1, 0, "Space between text and the window edge")):
+            row = Adw.SpinRow.new_with_range(lo, hi, step)
+            row.set_title(title)
+            if sub:
+                row.set_subtitle(sub)
+            row.set_digits(dig)
+            row.set_value(t.get(key, lo))
+            row.connect("notify::value", lambda r, _, k=key, d=dig: (t.__setitem__(k, round(r.get_value(), d) if d else int(r.get_value())), self.changed()))
+            g3.add(row)
+        tr = Adw.SwitchRow(title="Cursor trail", subtitle="A short glowing tail when the cursor jumps", active=t.get("cursor_trail", True))
+        tr.connect("notify::active", lambda r, _: (t.__setitem__("cursor_trail", r.get_active()), self.changed()))
+        g3.add(tr)
+        self._combo(g3, "Tab style", [("powerline", "Rounded"), ("slant", "Slanted"), ("fade", "Fade"), ("separator", "Simple"), ("hidden", "Hidden")],
+                    t.get("tabs", "powerline"), lambda v: (t.__setitem__("tabs", v), self.changed()))
+        self._add(page, g3)
+
+    def _mark_palette(self):
+        base = self.work.data["terminal"]["colors"].get("base")
+        for pid, b in self.pal_buttons.items():
+            (b.add_css_class if pid == base else b.remove_css_class)("selected")
+
+    def _set_palette(self, pid):
+        self.work.data["terminal"]["colors"] = palettes.palette_copy(pid)
+        self.changed()
+        self._fill_terminal()
+
+    # ------------------------------------------------------------------ shell page
+    def _build_shell(self):
+        self.shell_page = self._page("shell", "Prompt", "utilities-terminal-symbolic")
+        self._fill_shell()
+
+    def _fill_shell(self):
+        page = self.shell_page
+        self._clear(page)
+        sh = self.work.data["shell"]
+        if sh.get("mode") == "raw":
+            def conv():
+                sh["mode"] = "generated"
+                self.changed()
+                self._fill_shell()
+            self._raw_banner(page, "shell config", conv)
+            return
+        g = Adw.PreferencesGroup(title="Prompt", description="The line you type commands on. Colours follow the terminal palette.")
+        self._combo(g, "Style", [("minimal", "Minimal: folder and git only"), ("lean", "Lean: one line with logo"),
+                                 ("informative", "Informative: user, git, language versions"), ("two-line", "Two lines: framed")],
+                    sh.get("prompt", "informative"), lambda v: (sh.__setitem__("prompt", v), self.changed()))
+        for key, title, sub in (("show_user", "Show user name", None), ("os_icon", "Show system logo", "Bazzite/Fedora logo icon, no emoji")):
+            r = Adw.SwitchRow(title=title, active=sh.get(key, True))
+            if sub:
+                r.set_subtitle(sub)
+            r.connect("notify::active", lambda r, _, k=key: (sh.__setitem__(k, r.get_active()), self.changed()))
+            g.add(r)
+        self._add(page, g)
+        g2 = Adw.PreferencesGroup(title="Shell")
+        ok = core.BREW_ZSH.exists()
+        z = Adw.SwitchRow(title="zsh with suggestions and highlighting", active=sh.get("zsh", True),
+                          subtitle="kitty opens zsh; bash stays your login shell" if ok else
+                          "zsh is not installed yet. Run: brew install zsh zsh-autosuggestions zsh-syntax-highlighting")
+        z.connect("notify::active", lambda r, _: (sh.__setitem__("zsh", r.get_active()), self.changed()))
+        g2.add(z)
+        self._add(page, g2)
+
+    # ------------------------------------------------------------------ layout page
+    def _build_layout(self):
+        self.layout_page = self._page("layout", "Panels", "view-grid-symbolic")
+        self._fill_layout()
+
+    def _fill_layout(self):
+        page = self.layout_page
+        self._clear(page)
+        lay = self.work.data.setdefault("layout", {"captured": False})
+        summ = self.work.layout_summary(core.screens()) if lay.get("captured") else None
+        if not summ:
+            g = Adw.PreferencesGroup()
+            st = Adw.StatusPage(icon_name="view-grid-symbolic", title="Panels are left alone",
+                                description="This preset doesn't change your taskbar, panels, desktop widgets or icon positions.\n\n"
+                                            "To save them: arrange everything in Plasma first (right-click the desktop → Enter Edit Mode), "
+                                            "then press the button.")
+            st.add_css_class("compact")
+            b = Gtk.Button(label="Save my current panels and widgets here", halign=Gtk.Align.CENTER)
+            b.add_css_class("pill")
+            b.add_css_class("suggested-action")
+            b.connect("clicked", lambda *_: self._capture_layout())
+            st.set_child(b)
+            g.add(st)
+            self._add(page, g)
+            return
+        when = lay.get("captured_at", "")[:16].replace("T", " ")
+        g = Adw.PreferencesGroup(title="Panels and taskbars", description=f"Saved {when}" if when else None)
+        for p in summ["panels"]:
+            names = [w["name"] for w in p["widgets"] if w["name"] != "Spacer"]
+            r = Adw.ActionRow(title=f"{p['location'].title()} panel on screen {p['screen'] + 1}",
+                              subtitle=GLib.markup_escape_text(" · ".join(names)) + f"\n{p['thickness']} px{' · floating' if p['floating'] else ''}")
+            r.add_prefix(Gtk.Image(icon_name="view-dual-symbolic"))
+            g.add(r)
+        if not summ["panels"]:
+            g.add(Adw.ActionRow(title="No panels"))
+        self._add(page, g)
+        g2 = Adw.PreferencesGroup(title="Desktop widgets")
+        for dsk in summ["desktops"]:
+            names = [w["name"] for w in dsk["widgets"]]
+            r = Adw.ActionRow(title=f"Screen {dsk['screen'] + 1}", subtitle=GLib.markup_escape_text(" · ".join(names)) if names else "No widgets")
+            r.add_prefix(Gtk.Image(icon_name="video-display-symbolic"))
+            g2.add(r)
+        icons = self.work.desktop_icons()
+        r = Adw.ActionRow(title="Desktop icons", subtitle=GLib.markup_escape_text(f"{len(icons)} saved: " + ", ".join(icons[:6])) if icons else "None on the desktop")
+        r.add_prefix(Gtk.Image(icon_name="user-desktop-symbolic"))
+        g2.add(r)
+        self._add(page, g2)
+        g3 = Adw.PreferencesGroup(title="Options")
+        kw = Adw.SwitchRow(title="Include window manager settings", subtitle="Tiling, effects, virtual desktops (kwinrc)",
+                           active=lay.get("kwin", False))
+        kw.connect("notify::active", lambda r, _: (lay.__setitem__("kwin", r.get_active()), self.changed()))
+        g3.add(kw)
+        bx = Gtk.Box(spacing=8, margin_top=8, halign=Gtk.Align.START)
+        upd = Gtk.Button()
+        upd.set_child(Adw.ButtonContent(icon_name="view-refresh-symbolic", label="Replace with current layout"))
+        upd.connect("clicked", lambda *_: self._capture_layout())
+        rem = Gtk.Button()
+        rem.set_child(Adw.ButtonContent(icon_name="user-trash-symbolic", label="Stop saving panels in this preset"))
+        rem.add_css_class("destructive-action")
+        rem.connect("clicked", lambda *_: self._remove_layout())
+        bx.append(upd)
+        bx.append(rem)
+        g3.add(bx)
+        self._add(page, g3)
+
+    def _capture_layout(self):
+        def work():
+            core.capture_layout(self.work.path)
+        def done(_, err):
+            if err:
+                self.win.toast(f"Could not save layout: {err}")
+                return
+            lay = self.work.data.setdefault("layout", {})
+            lay.update({"captured": True, "captured_at": datetime.now().isoformat(timespec="seconds")})
+            self.work.data["screens"] = core.screens()
+            self.changed(layout=True)
+            self._fill_layout()
+            self.win.toast("Current panels and widgets saved into this preset")
+        bg(work, done)
+
+    def _remove_layout(self):
+        shutil.rmtree(self.work.path / "layout", ignore_errors=True)
+        self.work.data["layout"] = {"captured": False, "kwin": False}
+        self.changed(layout=True)
+        self._fill_layout()
+
+    # ------------------------------------------------------------------ save / leave
+    def save(self, apply=False):
+        self.orig.data = self.work.data
+        self.orig.save()
+        self.work.data = copy.deepcopy(self.orig.data)
+        self.dirty = False
+        self.title.set_subtitle("Saved")
+        self.win.render_preview(self.orig)
+        if apply:
+            self.win.ask_apply(self.orig)
+        else:
+            self.win.toast(f"“{self.orig.name}” saved")
+
+    def on_back(self):
+        if not self.dirty:
+            self.win.close_editor()
+            return
+        dlg = Adw.AlertDialog(heading="Save changes?", body="You changed this preset. Save before leaving?")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("discard", "Discard")
+        dlg.add_response("save", "Save")
+        dlg.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("save")
+        def resp(d, r):
+            if r == "save":
+                self.save()
+                self.win.close_editor()
+            elif r == "discard":
+                self.win.close_editor()
+        dlg.connect("response", resp)
+        dlg.present(self.win)
+
+
+# ====================================================================== main window
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Rice Studio", default_width=1440, default_height=920)
+        self.set_size_request(900, 600)
+        self.toasts = Adw.ToastOverlay()
+        self.nav = Adw.NavigationView()
+        self.toasts.set_child(self.nav)
+        self.set_content(self.toasts)
+        self.busy = False
+
+        for name, cb in (("duplicate", self.on_duplicate), ("delete", self.on_delete), ("rename", self.on_rename),
+                         ("open-folder", self.on_open_folder)):
+            a = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
+            a.connect("activate", lambda a, v, cb=cb: cb(v.get_string()))
+            self.add_action(a)
+
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar()
+        self.stack = Adw.ViewStack()
+        hb.set_title_widget(Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        snap = Gtk.Button(tooltip_text="Save your desktop exactly as it is now as a new preset")
+        snap.set_child(Adw.ButtonContent(icon_name="camera-photo-symbolic", label="Save current desktop"))
+        snap.connect("clicked", lambda *_: self.ask_snapshot())
+        hb.pack_start(snap)
+        new = Gtk.Button(tooltip_text="Create a new preset to customize")
+        new.set_child(Adw.ButtonContent(icon_name="list-add-symbolic", label="New"))
+        new.connect("clicked", lambda *_: self.new_preset())
+        hb.pack_start(new)
+        tv.add_top_bar(hb)
+        self.banner = Adw.Banner(title="")
+        tv.add_top_bar(self.banner)
+        tv.set_content(self.stack)
+
+        # presets
+        self.presets_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.stack.add_titled_with_icon(self.presets_box, "presets", "Presets", "view-grid-symbolic")
+        # restore points
+        self.restore_page = Adw.PreferencesPage()
+        self.stack.add_titled_with_icon(self.restore_page, "restore", "Restore points", "document-revert-symbolic")
+        # schedule
+        self.sched_page = Adw.PreferencesPage()
+        self.stack.add_titled_with_icon(self.sched_page, "schedule", "Schedule", "alarm-symbolic")
+        self.stack.connect("notify::visible-child-name", lambda *_: self._on_tab())
+
+        home = Adw.NavigationPage(title="Rice Studio", tag="home", child=tv)
+        self.nav.add(home)
+
+        spinner = Adw.StatusPage(title="Getting things ready", description="Saving a snapshot of your current desktop as “My desktop (original)”…")
+        spinner.set_paintable(Adw.SpinnerPaintable.new(spinner))
+        self.presets_box.append(spinner)
+        bg(core.ensure_builtins, lambda _, e: self._after_init(e))
+
+    # ------------------------------------------------------------------ basics
+    def toast(self, msg, button=None, cb=None, timeout=4):
+        t = Adw.Toast(title=msg, timeout=timeout)
+        if button:
+            t.set_button_label(button)
+            t.connect("button-clicked", lambda *_: cb())
+        self.toasts.add_toast(t)
+
+    def _after_init(self, err):
+        if err:
+            self.toast(f"Setup problem: {err}")
+        missing = [p for p in core.list_presets() if not p.preview]
+        def work():
+            for p in missing:
+                render.render_preview_png(p, p.path / "preview.png")
+        bg(work, lambda *_: (self.refresh(), self._debug_open()))
+
+    def _debug_open(self):
+        # RICE_STUDIO_OPEN="night:terminal" opens an editor tab, "tab:restore" a main tab (used for screenshots)
+        shot = os.environ.get("RICE_STUDIO_SHOT")
+        if shot:
+            GLib.timeout_add(3500, lambda: (self._save_shot(shot), False)[1])
+        spec = os.environ.get("RICE_STUDIO_OPEN")
+        if not spec:
+            return
+        a, _, b = spec.partition(":")
+        if a == "tab":
+            self.stack.set_visible_child_name(b)
+            return
+        p = core.preset_by_builtin_or_id(a)
+        if p:
+            self.open_editor(p)
+            if b:
+                self.editor.stack.set_visible_child_name(b)
+
+    def _save_shot(self, path):
+        w, h = self.get_width(), self.get_height()
+        pt = Gtk.WidgetPaintable.new(self)
+        snap = Gtk.Snapshot()
+        pt.snapshot(snap, w, h)
+        node = snap.to_node()
+        if node:
+            self.get_renderer().render_texture(node, None).save_to_png(path)
+        self.get_application().quit()
+
+    def render_preview(self, preset):
+        bg(lambda: render.render_preview_png(preset, preset.path / "preview.png"), lambda *_: self.refresh())
+
+    def _on_tab(self):
+        n = self.stack.get_visible_child_name()
+        if n == "restore":
+            self.fill_restore()
+        elif n == "schedule":
+            self.fill_schedule()
+
+    # ------------------------------------------------------------------ presets grid
+    def refresh(self):
+        child = self.presets_box.get_first_child()
+        while child:
+            nxt = child.get_next_sibling()
+            self.presets_box.remove(child)
+            child = nxt
+        sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        clamp = Adw.Clamp(maximum_size=1500, tightening_threshold=1200)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=18, margin_bottom=24, margin_start=18, margin_end=18)
+        cur = core.find_preset(core.current_preset_id() or "") if core.current_preset_id() else None
+        col.append(label("Your looks", ("title-2",)))
+        col.append(label("Each preset is a whole desktop: wallpapers, colours, icons, panels and widgets, terminal and prompt. "
+                         "Applying one always saves a restore point first, so you can go back.", ("dim-label",), wrap=True))
+        fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=16, row_spacing=16, max_children_per_line=5,
+                         min_children_per_line=1, margin_top=12, homogeneous=True, valign=Gtk.Align.START)
+        for p in core.list_presets():
+            # Clamp keeps the big preview image from making every card full-width
+            fb.append(Adw.Clamp(maximum_size=400, tightening_threshold=400, child=PresetCard(self, p)))
+        col.append(fb)
+        clamp.set_child(col)
+        sc.set_child(clamp)
+        self.presets_box.append(sc)
+
+    # ------------------------------------------------------------------ actions
+    def ask_apply(self, preset):
+        if self.busy:
+            self.toast("Still applying the previous preset…")
+            return
+        dlg = Adw.AlertDialog(heading=f"Apply “{preset.name}”?",
+                              body="A restore point of your current desktop is saved first.")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        checks = {}
+        has_layout = preset.data.get("layout", {}).get("captured")
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        lb.add_css_class("boxed-list")
+        for pid, (title, sub) in core.PARTS.items():
+            row = Adw.ActionRow(title=title, subtitle=sub if (pid != "layout" or has_layout) else "Not saved in this preset")
+            cb = Gtk.CheckButton(active=(pid != "layout" or bool(has_layout)), valign=Gtk.Align.CENTER)
+            if pid == "layout" and not has_layout:
+                cb.set_sensitive(False)
+                row.set_sensitive(False)
+            row.add_prefix(cb)
+            row.set_activatable_widget(cb)
+            lb.append(row)
+            checks[pid] = cb
+        box.append(lb)
+        dlg.set_extra_child(box)
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("apply", "Apply")
+        dlg.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("apply")
+        def resp(d, r):
+            if r == "apply":
+                self.do_apply(preset, [k for k, c in checks.items() if c.get_active()])
+        dlg.connect("response", resp)
+        dlg.present(self)
+
+    def do_apply(self, preset, parts, restore_point=True, label_done=None):
+        self.busy = True
+        self.banner.set_title(f"Applying {preset.name}…")
+        self.banner.set_revealed(True)
+        def log(msg):
+            GLib.idle_add(lambda: (self.banner.set_title(msg), False)[1])
+        def done(errors, err):
+            self.busy = False
+            self.banner.set_revealed(False)
+            if err:
+                self.toast(f"Failed: {err}", timeout=8)
+            elif errors:
+                self.toast(f"Applied with problems: {errors[0]}", timeout=10)
+            else:
+                if restore_point:
+                    self.toast(label_done or f"“{preset.name}” applied", "Undo", self.undo_last, timeout=10)
+                else:
+                    self.toast(label_done or f"“{preset.name}” applied")
+            self.refresh()
+            if self.stack.get_visible_child_name() == "restore":
+                self.fill_restore()
+        bg(lambda: core.apply(preset, parts, log, restore_point), done)
+
+    def undo_last(self):
+        bs = core.list_backups()
+        if bs:
+            self.do_apply(bs[0], list(core.PARTS), restore_point=False, label_done="Back to how it was")
+
+    def ask_snapshot(self):
+        dlg = Adw.AlertDialog(heading="Save current desktop",
+                              body="Saves your wallpapers, colours, icons, panels, widgets, desktop icons, kitty and shell files exactly as they are now.")
+        entry = Gtk.Entry(text=f"My setup {datetime.now():%b %d}", activates_default=True)
+        dlg.set_extra_child(entry)
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("save", "Save")
+        dlg.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("save")
+        def resp(d, r):
+            if r != "save":
+                return
+            name = entry.get_text().strip() or "My setup"
+            def work():
+                p = core.capture_current(name)
+                render.render_preview_png(p, p.path / "preview.png")
+                return p
+            bg(work, lambda p, e: (self.toast(f"Could not save: {e}") if e else self.toast(f"Saved “{p.name}”"), self.refresh()))
+        dlg.connect("response", resp)
+        dlg.present(self)
+
+    def new_preset(self):
+        data = core.default_preset(f"New look {datetime.now():%H%M}")
+        p = core.new_preset(data)
+        render.render_preview_png(p, p.path / "preview.png")
+        self.refresh()
+        self.open_editor(p)
+
+    def open_editor(self, preset):
+        self.editor = Editor(self, preset)
+        self.nav.push(self.editor)
+
+    def close_editor(self):
+        self.editor.set_can_pop(True)
+        self.nav.pop()
+        self.refresh()
+
+    def _find(self, pid):
+        return next((p for p in core.list_presets() if p.id == pid), None)
+
+    def on_duplicate(self, pid):
+        p = self._find(pid)
+        if p:
+            n = core.duplicate(p)
+            self.toast(f"Created “{n.name}”")
+            self.refresh()
+
+    def on_open_folder(self, pid):
+        p = self._find(pid)
+        if p:
+            Gtk.FileLauncher.new(Gio.File.new_for_path(str(p.path))).launch(self, None, None)
+
+    def on_rename(self, pid):
+        p = self._find(pid)
+        if not p:
+            return
+        dlg = Adw.AlertDialog(heading="Rename preset")
+        entry = Gtk.Entry(text=p.name, activates_default=True)
+        dlg.set_extra_child(entry)
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("ok", "Rename")
+        dlg.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("ok")
+        def resp(d, r):
+            if r == "ok" and entry.get_text().strip():
+                p.data["name"] = entry.get_text().strip()
+                p.save()
+                self.refresh()
+        dlg.connect("response", resp)
+        dlg.present(self)
+
+    def on_delete(self, pid):
+        p = self._find(pid)
+        if not p:
+            return
+        dlg = Adw.AlertDialog(heading=f"Delete “{p.name}”?",
+                              body="The preset and its saved panels and configs are removed. Your desktop is not changed.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("del", "Delete")
+        dlg.set_response_appearance("del", Adw.ResponseAppearance.DESTRUCTIVE)
+        def resp(d, r):
+            if r == "del":
+                core.delete(p)
+                self.refresh()
+        dlg.connect("response", resp)
+        dlg.present(self)
+
+    # ------------------------------------------------------------------ restore points
+    def _reset_page(self, page):
+        for g in list(getattr(page, "_groups", [])):
+            page.remove(g)
+        page._groups = []
+
+    def fill_restore(self):
+        page = self.restore_page
+        self._reset_page(page)
+        g = Adw.PreferencesGroup(title="Restore points",
+                                 description=f"Saved automatically before every apply. The newest {core.MAX_BACKUPS} are kept; starred ones are never removed.")
+        bs = core.list_backups()
+        if not bs:
+            g.add(Adw.ActionRow(title="Nothing yet", subtitle="A restore point appears here the first time you apply a preset."))
+        for b in bs:
+            ts = datetime.fromisoformat(b.data["created"])
+            r = Adw.ActionRow(title=GLib.markup_escape_text(b.data.get("description") or "Restore point"),
+                              subtitle=ts.strftime("%A %d %B, %H:%M") + " · wallpapers, colours, panels, terminal, shell")
+            star = Gtk.ToggleButton(icon_name="starred-symbolic" if b.data.get("keep") else "non-starred-symbolic",
+                                    active=bool(b.data.get("keep")), valign=Gtk.Align.CENTER, tooltip_text="Keep forever")
+            star.add_css_class("flat")
+            def on_star(btn, b=b):
+                b.data["keep"] = btn.get_active()
+                b.save()
+                btn.set_icon_name("starred-symbolic" if btn.get_active() else "non-starred-symbolic")
+            star.connect("toggled", on_star)
+            rb = Gtk.Button(valign=Gtk.Align.CENTER)
+            rb.set_child(Adw.ButtonContent(icon_name="edit-undo-symbolic", label="Restore"))
+            rb.connect("clicked", lambda *_, b=b: self._confirm_restore(b))
+            sv = icon_button("document-save-symbolic", "Turn into a preset", lambda b=b: self._backup_to_preset(b))
+            dl = icon_button("user-trash-symbolic", "Delete", lambda b=b: (core.delete(b), self.fill_restore()))
+            for wdg in (star, sv, dl, rb):
+                r.add_suffix(wdg)
+            g.add(r)
+        page.add(g)
+        page._groups = [g]
+
+    def _confirm_restore(self, b):
+        dlg = Adw.AlertDialog(heading="Go back to this restore point?",
+                              body="Everything returns to how it was at that moment, including panels and widgets. "
+                                   "Your current state is saved as a new restore point first.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("ok", "Restore")
+        dlg.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        dlg.connect("response", lambda d, r: r == "ok" and self.do_apply(b, list(core.PARTS), restore_point=True, label_done="Restored"))
+        dlg.present(self)
+
+    def _backup_to_preset(self, b):
+        n = core.duplicate(b, f"Restored {datetime.fromisoformat(b.data['created']):%b %d %H:%M}")
+        self.render_preview(n)
+        self.toast(f"Saved as preset “{n.name}”")
+
+    # ------------------------------------------------------------------ schedule
+    def fill_schedule(self):
+        page = self.sched_page
+        self._reset_page(page)
+        s = core.load_schedule()
+        presets = core.list_presets()
+        ids = [p.data.get("builtin") or p.id for p in presets]
+        names = [p.name for p in presets]
+        g = Adw.PreferencesGroup(title="Automatic switching",
+                                 description="Switch looks at set times. Scheduled switches change wallpapers, colours, terminal and prompt, never panels.")
+        en = Adw.SwitchRow(title="Switch automatically", active=s["enabled"])
+        g.add(en)
+        page.add(g)
+        g2 = Adw.PreferencesGroup(title="Times")
+        rows = []
+        def add_row(slot):
+            r = Adw.ActionRow(title="")
+            hh, mm = [int(x) for x in slot["time"].split(":")]
+            h = Gtk.SpinButton.new_with_range(0, 23, 1)
+            h.set_value(hh)
+            m = Gtk.SpinButton.new_with_range(0, 59, 5)
+            m.set_value(mm)
+            for sb in (h, m):
+                sb.set_valign(Gtk.Align.CENTER)
+                sb.set_width_chars(2)
+                sb.set_wrap(True)
+                sb.connect("output", lambda b: (b.set_text(f"{int(b.get_value()):02d}"), True)[1])
+            tb = Gtk.Box(spacing=4)
+            tb.append(h)
+            tb.append(label(":", ("title-3",)))
+            tb.append(m)
+            r.add_prefix(tb)
+            dd = Gtk.DropDown.new_from_strings(names)
+            dd.set_valign(Gtk.Align.CENTER)
+            dd.set_hexpand(True)
+            if slot["preset"] in ids:
+                dd.set_selected(ids.index(slot["preset"]))
+            r.add_suffix(label("switch to", ("dim-label",)))
+            r.add_suffix(dd)
+            rm = icon_button("list-remove-symbolic", "Remove", lambda: (g2.remove(r), rows.remove(entry)))
+            r.add_suffix(rm)
+            entry = (h, m, dd)
+            rows.append(entry)
+            g2.add(r)
+        for slot in s["slots"]:
+            add_row(slot)
+        addb = Gtk.Button(valign=Gtk.Align.CENTER)
+        addb.set_child(Adw.ButtonContent(icon_name="list-add-symbolic", label="Add time"))
+        addb.add_css_class("flat")
+        addb.connect("clicked", lambda *_: add_row({"time": "12:00", "preset": ids[0] if ids else ""}))
+        g2.set_header_suffix(addb)
+        page.add(g2)
+        g3 = Adw.PreferencesGroup()
+        save = Gtk.Button(label="Save schedule", halign=Gtk.Align.END)
+        save.add_css_class("suggested-action")
+        save.add_css_class("pill")
+        def on_save(*_):
+            slots = [{"time": f"{int(h.get_value()):02d}:{int(m.get_value()):02d}", "preset": ids[dd.get_selected()]}
+                     for h, m, dd in rows if ids]
+            data = {"enabled": en.get_active(), "slots": sorted(slots, key=lambda x: x["time"])}
+            try:
+                core.save_schedule(data, launcher_path())
+                self.toast("Schedule saved" + (" and turned on" if data["enabled"] else " (switched off)"))
+            except Exception as e:
+                self.toast(f"Could not save schedule: {e}")
+        save.connect("clicked", on_save)
+        g3.add(save)
+        page.add(g3)
+        page._groups = [g, g2, g3]
+
+
+def launcher_path():
+    w = shutil.which("rice-studio")
+    return w or str(Path(sys.argv[0]).resolve())
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            # Adwaita has every symbolic icon this app uses; some KDE/GTK themes do not
+            Gtk.Settings.get_default().set_property("gtk-icon-theme-name", "Adwaita")
+            prov = Gtk.CssProvider()
+            prov.load_from_string(CSS)
+            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            win = Window(self)
+        win.present()
+
+
+def main():
+    return App().run([sys.argv[0]])

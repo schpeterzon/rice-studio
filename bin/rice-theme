@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# rice-theme day|night|neutral-moss|neutral-slate|auto
+# Sets per-monitor wallpaper, lock screen, Plasma colors + accent, kitty and starship.
+set -euo pipefail
+RICE="${RICE_DIR:-$HOME/.local/share/rice}"
+theme="${1:-auto}"
+if [[ $theme == auto ]]; then
+  h=$(date +%H)
+  if   (( 10#$h >= 7  && 10#$h < 17 )); then theme=day
+  elif (( 10#$h >= 17 && 10#$h < 21 )); then theme=neutral-slate
+  else theme=night; fi
+fi
+[[ -d $RICE/wallpapers/$theme ]] || { echo "Unknown theme: $theme" >&2; exit 1; }
+[[ $(cat "$RICE/.current" 2>/dev/null) == "$theme" && ${FORCE:-0} != 1 ]] && exit 0
+
+W="$RICE/wallpapers/$theme"
+case $theme in
+  day)            scheme=BreezeLight; accent='#4b6a80' ;;
+  night)          scheme=BreezeDark;  accent='#7f9cf5' ;;
+  neutral-moss)   scheme=BreezeDark;  accent='#9fb58a' ;;
+  neutral-slate)  scheme=BreezeDark;  accent='#c9b48c' ;;
+esac
+
+# 1) Wallpaper per monitor: ultrawide (aspect > 2) gets the 21:9 file
+qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
+for (const d of desktops()) {
+  const g = screenGeometry(d.screen);
+  d.wallpaperPlugin = 'org.kde.image';
+  d.currentConfigGroup = ['Wallpaper','org.kde.image','General'];
+  d.writeConfig('Image', 'file://' + (g.width / g.height > 2 ? '$W/desktop-ultrawide.png' : '$W/desktop-4k.png'));
+  d.writeConfig('FillMode', 2);
+}" >/dev/null
+
+# 2) Lock screen
+kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "file://$W/lockscreen.png"
+kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key PreviewImage "file://$W/lockscreen.png"
+
+# 3) Plasma colors + accent
+plasma-apply-colorscheme "$scheme" >/dev/null 2>&1 || true
+plasma-apply-colorscheme --accent-color "$accent" >/dev/null 2>&1 || true
+
+# 4) kitty: swap theme file, recolor running instances
+ln -sf "$RICE/kitty/themes/$theme.conf" "$HOME/.config/kitty/current-theme.conf"
+for s in $(ss -lx 2>/dev/null | grep -o '@kitty-[0-9]*' | sort -u); do
+  kitten @ --to "unix:$s" set-colors --all --configured "$HOME/.config/kitty/current-theme.conf" 2>/dev/null || true
+done
+
+# 5) starship palette
+sed -i "s/^palette = .*/palette = \"${theme#neutral-}\"/" "$HOME/.config/starship.toml"
+
+echo "$theme" > "$RICE/.current"
+echo "rice-theme: $theme applied"

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# rice-try [day|night|neutral-moss|neutral-slate]
+# Opens ONE kitty window with the rice kitty + zsh + starship config. Touches nothing in your home:
+# everything runs from a temp folder that is deleted when the window closes.
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"; theme="${1:-night}"
+[[ -f $SRC/kitty/themes/$theme.conf ]] || { echo "Unknown theme: $theme" >&2; exit 1; }
+ZSH=/home/linuxbrew/.linuxbrew/bin/zsh
+[[ -x $ZSH ]] || { echo "zsh is not installed yet. Run (changes no configs):
+  brew install zsh zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search fzf eza bat" >&2; exit 1; }
+T=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/rice-try.XXXX"); trap 'rm -rf "$T"' EXIT
+cp "$SRC/kitty/kitty.conf" "$T/kitty.conf"
+cp "$SRC/kitty/themes/$theme.conf" "$T/current-theme.conf"
+cp "$SRC/zsh/.zshrc" "$T/.zshrc"
+sed "s/^palette = .*/palette = \"${theme#neutral-}\"/" "$SRC/starship/starship.toml" > "$T/starship.toml"
+ZDOTDIR="$T" STARSHIP_CONFIG="$T/starship.toml" RICE_HISTFILE="$T/.zsh_history" PATH="$SRC/bin:$PATH" \
+  kitty --config "$T/kitty.conf" --class rice-try --title "rice-try: $theme"

@@ -1,0 +1,369 @@
+<title>Rice Mixer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;700&family=Fira+Code:wght@400;600&family=IBM+Plex+Mono:wght@400;600&family=Source+Code+Pro:wght@400;600&family=Space+Mono:wght@400;700&family=Victor+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: control rail on the left, live preview (two monitors, a full-size kitty window, generated config) on the right. */
+:root{
+  --bg:#eef0f2; --panel:#ffffff; --fg:#181b20; --muted:#5d6570; --line:#d9dde2; --chip:#e5e8ec; --accent:#d4573b;
+  --display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif; --body:"Inter",ui-sans-serif,system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1114;--panel:#171a1f;--fg:#e6e8eb;--muted:#9aa2ad;--line:#272c33;--chip:#21262d;--accent:#ff7a5c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1114;--panel:#171a1f;--fg:#e6e8eb;--muted:#9aa2ad;--line:#272c33;--chip:#21262d;--accent:#ff7a5c;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--body)}
+.wrap{max-width:1440px;margin:0 auto;padding-block:28px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:22px}
+h1,h2{font-family:var(--display);margin:0;letter-spacing:-.01em;text-wrap:balance}
+h1{font-size:clamp(26px,3.4vw,36px)} h2{font-size:15px;font-weight:600}
+.lede{color:var(--muted);max-width:72ch;margin:0}
+.eyebrow{font:600 10.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.presets{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.preset{border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:8px;padding:9px 12px;cursor:pointer;font:600 13px/1.2 var(--body);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left}
+.preset small{font:400 11.5px/1.3 var(--body);color:var(--muted)}
+.preset[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.main{display:grid;grid-template-columns:310px minmax(0,1fr);gap:22px;align-items:start}
+.rail{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:18px;position:sticky;top:max(12px,env(safe-area-inset-top,0px));max-height:calc(100vh - 24px);overflow:auto}
+.grp{display:flex;flex-direction:column;gap:9px}
+.row{display:grid;grid-template-columns:96px 1fr;gap:10px;align-items:center}
+.row label{color:var(--muted);font-size:12.5px}
+select,input[type=range]{width:100%;font:inherit;color:var(--fg)}
+select{background:var(--chip);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+input[type=range]{accent-color:var(--accent)}
+.val{font:500 11px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.walls{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.walls button{padding:0;border:2px solid transparent;border-radius:6px;cursor:pointer;aspect-ratio:16/9;background-size:cover;background-position:center}
+.walls button[aria-pressed="true"]{border-color:var(--accent)}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{flex:1 1 auto;border:1px solid var(--line);background:var(--chip);color:var(--fg);border-radius:6px;padding:6px 8px;font:500 12px var(--body);cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--fg);color:var(--panel);border-color:var(--fg)}
+.toggles{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:12.5px}
+.toggles label{display:flex;gap:6px;align-items:center;cursor:pointer}
+input[type=checkbox]{accent-color:var(--accent)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.preview{display:flex;flex-direction:column;gap:22px;min-width:0}
+
+/* monitors */
+.stage{display:flex;align-items:flex-end;gap:2%;padding:22px 2% 0;border-radius:12px;background:linear-gradient(var(--chip),var(--bg))}
+.mon{display:flex;flex-direction:column;align-items:center;min-width:0}
+.bezel{width:100%;padding:.5%;background:#0b0c0e;border-radius:6px;box-shadow:0 16px 36px -18px #0009}
+.stand{width:16%;height:18px;background:linear-gradient(#2a2d31,#1a1c1f);clip-path:polygon(30% 0,70% 0,80% 100%,20% 100%)}
+.foot{width:30%;height:5px;border-radius:3px;background:#1d1f22}
+.mlabel{font:500 11px var(--mono);color:var(--muted);padding-block:6px 12px}
+.screen{position:relative;width:100%;background-size:cover;background-position:center;container-type:inline-size;overflow:hidden}
+.m4k{flex:70}.m4k .screen{aspect-ratio:16/9}
+.muw{flex:80}.muw .screen{aspect-ratio:43/18}
+.w{position:absolute;overflow:hidden;font-family:var(--tfont);transition:all .35s cubic-bezier(.2,.8,.2,1)}
+.bar{position:absolute;display:flex;align-items:center;justify-content:space-between;font:600 .9cqw var(--body);transition:all .3s}
+.mini{padding:.7cqw .9cqw;font-size:.95cqw;line-height:1.5;white-space:pre;overflow:hidden}
+.ln{height:.5cqw;border-radius:.3cqw;margin:.45cqw 0;opacity:.4}
+
+/* big terminal */
+.termstage{border-radius:12px;background-size:cover;background-position:center;padding:clamp(14px,4%,44px);min-width:0}
+.kitty{border-radius:var(--rad);overflow:hidden;box-shadow:0 24px 60px -20px #000a;min-width:0}
+.tabs{display:flex;align-items:stretch;font-size:.86em;min-height:1.9em}
+.tabs span{display:flex;align-items:center;padding:0 1.1em;white-space:nowrap}
+.tout{margin:0;white-space:pre;overflow-x:auto;line-height:1.45}
+.cur{display:inline-block;width:.6em;height:1.2em;vertical-align:-.25em}
+.cur.beam{width:.12em} .cur.underline{height:.14em;vertical-align:-.15em}
+@media (prefers-reduced-motion:no-preference){.cur{animation:blink 1.1s steps(1) infinite}}
+@keyframes blink{50%{opacity:0}}
+.pl{display:inline-flex;align-items:stretch;vertical-align:top}
+.pl i{font-style:normal;padding:0 .7em 0 1em;margin-right:-.45em;clip-path:polygon(0 0,calc(100% - .5em) 0,100% 50%,calc(100% - .5em) 100%,0 100%,.5em 50%)}
+.pl i:first-child{clip-path:polygon(0 0,calc(100% - .5em) 0,100% 50%,calc(100% - .5em) 100%,0 100%);padding-left:.6em}
+
+/* config */
+.cfg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.code{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-width:0;display:flex;flex-direction:column}
+.code header{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.code pre{margin:0;padding:12px;overflow:auto;font:11.5px/1.6 var(--mono);max-height:360px}
+.copy{font:600 11px var(--mono);padding:5px 9px;border-radius:5px;border:1px solid var(--line);background:var(--chip);color:var(--fg);cursor:pointer}
+.notes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:4px;font-size:13px;min-width:0}
+.note b{font-weight:600}
+@media (max-width:1100px){.cfg{grid-template-columns:1fr}.notes{grid-template-columns:1fr 1fr}}
+@media (max-width:860px){.main{grid-template-columns:1fr}.rail{position:static;max-height:none}.stage{flex-direction:column;align-items:stretch;padding:14px}.mon{flex:none}}
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="eyebrow">4K + ultrawide · KDE Plasma</span>
+    <h1>Rice Mixer</h1>
+    <p class="lede">Pick a wallpaper, colors, bar, window layout, kitty settings and prompt, and see how the combination looks on your two screens. The config files at the bottom update to match.</p>
+  </header>
+
+  <div class="presets" id="presets" aria-label="Presets"></div>
+
+  <div class="main">
+    <aside class="rail" aria-label="Settings">
+      <div class="grp"><h2>Wallpaper</h2><div class="walls" id="walls"></div></div>
+      <div class="grp"><h2>Colors</h2>
+        <div class="row"><label for="scheme">Scheme</label><select id="scheme"></select></div></div>
+      <div class="grp"><h2>Desktop</h2>
+        <div class="row"><label>Bar</label><div class="seg" id="bar"></div></div>
+        <div class="row"><label>Layout</label><div class="seg" id="layout"></div></div>
+        <div class="row"><label for="gaps">Gaps <span class="val" id="gapsV"></span></label><input type="range" id="gaps" min="0" max="28" step="2"></div>
+        <div class="row"><label for="radius">Corners <span class="val" id="radiusV"></span></label><input type="range" id="radius" min="0" max="18" step="1"></div>
+        <div class="row"><label for="border">Border <span class="val" id="borderV"></span></label><input type="range" id="border" min="0" max="4" step="1"></div>
+      </div>
+      <div class="grp"><h2>kitty</h2>
+        <div class="row"><label for="font">Font</label><select id="font"></select></div>
+        <div class="row"><label for="fsize">Size <span class="val" id="fsizeV"></span></label><input type="range" id="fsize" min="10" max="16" step=".5"></div>
+        <div class="row"><label for="pad">Padding <span class="val" id="padV"></span></label><input type="range" id="pad" min="0" max="28" step="2"></div>
+        <div class="row"><label for="opacity">Opacity <span class="val" id="opacityV"></span></label><input type="range" id="opacity" min="60" max="100" step="2"></div>
+        <div class="row"><label>Tabs</label><div class="seg" id="tabs"></div></div>
+        <div class="row"><label>Cursor</label><div class="seg" id="cursor"></div></div>
+        <div class="toggles"><label><input type="checkbox" id="blur"> Background blur</label><label><input type="checkbox" id="ligs"> Ligatures</label></div>
+      </div>
+      <div class="grp"><h2>zsh</h2>
+        <div class="row"><label for="prompt">Prompt</label><select id="prompt"></select></div>
+        <div class="toggles">
+          <label><input type="checkbox" id="suggest"> Autosuggestions</label>
+          <label><input type="checkbox" id="hl"> Syntax colors</label>
+          <label><input type="checkbox" id="fetch"> fastfetch on open</label>
+          <label><input type="checkbox" id="icons"> eza icons</label>
+        </div>
+      </div>
+    </aside>
+
+    <div class="preview">
+      <div class="stage">
+        <div class="mon m4k"><div class="bezel"><div class="screen" id="s4k"></div></div><div class="stand"></div><div class="foot"></div><div class="mlabel">4K · 2560×1440 logical</div></div>
+        <div class="mon muw"><div class="bezel"><div class="screen" id="suw"></div></div><div class="stand"></div><div class="foot"></div><div class="mlabel">Ultrawide · 3440×1440</div></div>
+      </div>
+      <div class="termstage" id="termstage"><div class="kitty" id="kitty"></div></div>
+      <div class="notes" id="notes"></div>
+      <div class="cfg">
+        <div class="code"><header><span class="eyebrow">~/.config/kitty/kitty.conf</span><button class="copy" type="button" data-t="cKitty">Copy</button></header><pre id="cKitty"></pre></div>
+        <div class="code"><header><span class="eyebrow">~/.config/starship.toml</span><button class="copy" type="button" data-t="cStar">Copy</button></header><pre id="cStar"></pre></div>
+        <div class="code"><header><span class="eyebrow">~/.zshrc (plugins)</span><button class="copy" type="button" data-t="cZsh">Copy</button></header><pre id="cZsh"></pre></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const WALLS={
+ "horizon":{name:"Horizon",bg:"#0d1321",acc:"#f0a868",fg:"#d9e2ef"},
+ "retro-sun":{name:"Retro sun",bg:"#1a1423",acc:"#ff7b54",fg:"#f2e6ee"},
+ "two-circles":{name:"Two circles",bg:"#e9e6df",acc:"#2b4c7e",fg:"#3d405b",light:1},
+ "peak":{name:"Peak",bg:"#253237",acc:"#f4a259",fg:"#e0fbfc"},
+ "dot-grid":{name:"Dot grid",bg:"#0f1115",acc:"#ff6b4a",fg:"#d7dae0"},
+ "arc":{name:"Orbit",bg:"#2d3142",acc:"#ef8354",fg:"#e4e5e5"},
+ "waves":{name:"Waves",bg:"#264653",acc:"#e9c46a",fg:"#e8f1f0"},
+ "split":{name:"Split",bg:"#24384f",acc:"#ee6c4d",fg:"#e0fbfc"}};
+const SCHEMES={
+ match:{name:"Match wallpaper"},
+ mocha:{name:"Catppuccin Mocha",bg:"#1e1e2e",fg:"#cdd6f4",acc:"#cba6f7",ansi:["#45475a","#f38ba8","#a6e3a1","#f9e2af","#89b4fa","#f5c2e7","#94e2d5","#bac2de"]},
+ tokyo:{name:"Tokyo Night",bg:"#1a1b26",fg:"#c0caf5",acc:"#7aa2f7",ansi:["#15161e","#f7768e","#9ece6a","#e0af68","#7aa2f7","#bb9af7","#7dcfff","#a9b1d6"]},
+ gruvbox:{name:"Gruvbox Dark",bg:"#282828",fg:"#ebdbb2",acc:"#fabd2f",ansi:["#3c3836","#fb4934","#b8bb26","#fabd2f","#83a598","#d3869b","#8ec07c","#a89984"]},
+ nord:{name:"Nord",bg:"#2e3440",fg:"#d8dee9",acc:"#88c0d0",ansi:["#3b4252","#bf616a","#a3be8c","#ebcb8b","#81a1c1","#b48ead","#88c0d0","#e5e9f0"]},
+ everforest:{name:"Everforest Dark",bg:"#2d353b",fg:"#d3c6aa",acc:"#a7c080",ansi:["#475258","#e67e80","#a7c080","#dbbc7f","#7fbbb3","#d699b6","#83c092","#d3c6aa"]},
+ kanagawa:{name:"Kanagawa",bg:"#1f1f28",fg:"#dcd7ba",acc:"#7e9cd8",ansi:["#16161d","#c34043","#76946a","#c0a36e","#7e9cd8","#957fb8","#6a9589","#c8c093"]},
+ rosedawn:{name:"Rosé Pine Dawn (light)",bg:"#faf4ed",fg:"#575279",acc:"#907aa9",light:1,ansi:["#f2e9e1","#b4637a","#286983","#ea9d34","#56949f","#907aa9","#d7827e","#575279"]}};
+const FONTS={"JetBrains Mono":"JetBrainsMono Nerd Font","Fira Code":"FiraCode Nerd Font","IBM Plex Mono":"BlexMono Nerd Font","Source Code Pro":"SauceCodePro Nerd Font","Space Mono":"SpaceMono Nerd Font","Victor Mono":"VictorMono Nerd Font"};
+const PROMPTS={pure:"Pure (two lines)",minimal:"Minimal",powerline:"Powerline",lean:"Lean (right side info)",starship:"Starship default",classic:"Classic bash"};
+const BARS={floating:"Floating",top:"Top bar",islands:"Islands",dock:"Dock + top",none:"None"};
+const LAYOUTS={floating:"Floating",tiling:"Tiling",scrolling:"Scrolling",focus:"Focus"};
+const TABS={powerline:"Powerline",slant:"Slant",separator:"Plain",hidden:"Hidden"};
+const CURSORS={block:"Block",beam:"Beam",underline:"Under"};
+
+const PRESETS={
+ zen:{label:"Zen",d:"Orbit, no bar, one window",s:{wall:"arc",scheme:"match",bar:"none",layout:"focus",gaps:20,radius:14,border:0,font:"IBM Plex Mono",fsize:13,pad:26,opacity:94,tabs:"hidden",cursor:"beam",blur:true,ligs:false,prompt:"minimal",suggest:true,hl:true,fetch:false,icons:false}},
+ nerd:{label:"Tiling nerd",d:"Dot grid, Tokyo Night, powerline",s:{wall:"dot-grid",scheme:"tokyo",bar:"top",layout:"tiling",gaps:8,radius:4,border:2,font:"JetBrains Mono",fsize:12,pad:10,opacity:100,tabs:"powerline",cursor:"block",blur:false,ligs:true,prompt:"powerline",suggest:true,hl:true,fetch:true,icons:true}},
+ cozy:{label:"Cozy",d:"Waves, Gruvbox, floating windows",s:{wall:"waves",scheme:"gruvbox",bar:"floating",layout:"floating",gaps:12,radius:12,border:0,font:"Fira Code",fsize:13,pad:16,opacity:90,tabs:"slant",cursor:"block",blur:true,ligs:true,prompt:"starship",suggest:true,hl:true,fetch:true,icons:true}},
+ macish:{label:"Light & airy",d:"Two circles, Rosé Pine Dawn, dock",s:{wall:"two-circles",scheme:"rosedawn",bar:"dock",layout:"floating",gaps:14,radius:12,border:0,font:"Source Code Pro",fsize:13,pad:18,opacity:96,tabs:"separator",cursor:"beam",blur:true,ligs:false,prompt:"pure",suggest:true,hl:true,fetch:false,icons:true}},
+ oled:{label:"OLED night",d:"Horizon, Mocha, scrolling columns",s:{wall:"horizon",scheme:"mocha",bar:"islands",layout:"scrolling",gaps:14,radius:10,border:2,font:"JetBrains Mono",fsize:12.5,pad:14,opacity:100,tabs:"powerline",cursor:"beam",blur:false,ligs:true,prompt:"lean",suggest:true,hl:true,fetch:false,icons:true}},
+ retro:{label:"Retro",d:"Retro sun, Space Mono, classic prompt",s:{wall:"retro-sun",scheme:"match",bar:"top",layout:"tiling",gaps:4,radius:0,border:2,font:"Space Mono",fsize:13,pad:8,opacity:100,tabs:"separator",cursor:"block",blur:false,ligs:false,prompt:"classic",suggest:false,hl:true,fetch:true,icons:false}},
+};
+let S={...PRESETS.oled.s};
+
+/* color helpers */
+const h2r=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const r2h=a=>"#"+a.map(x=>Math.round(Math.max(0,Math.min(255,x))).toString(16).padStart(2,"0")).join("");
+const mix=(a,b,t)=>{const A=h2r(a),B=h2r(b);return r2h(A.map((x,i)=>x+(B[i]-x)*t))};
+const rgba=(h,a)=>{const[r,g,b]=h2r(h);return `rgba(${r},${g},${b},${a})`};
+function scheme(){
+ let s=SCHEMES[S.scheme];
+ if(S.scheme==="match"){const w=WALLS[S.wall];
+  const base=w.light?["#3d405b","#b4485c","#4f7f4e","#a07020","#2b4c7e","#8a5d8f","#357f84","#d8d4cc"]:["#2a2f38","#e06c75","#98c379","#e5c07b","#61afef","#c678dd","#56b6c2","#c8ccd4"];
+  s={name:"Match wallpaper",bg:w.light?w.bg:mix(w.bg,"#000000",.25),fg:w.fg,acc:w.acc,light:w.light,ansi:[w.light?base[0]:mix(w.bg,w.fg,.18),...base.slice(1,4),w.light?w.acc:base[4],...base.slice(5)]};}
+ const muted=mix(s.fg,s.bg,.45),surf=mix(s.bg,s.fg,s.light?.05:.07),sel=mix(s.bg,s.acc,.28);
+ const bright=s.ansi.map(c=>mix(c,s.light?"#000000":"#ffffff",.18));
+ return {...s,muted,surf,sel,bright};}
+
+/* layout geometry in % of each screen */
+function rects(mon){
+ const LW=mon==="4k"?2560:3440,LH=1440,gx=S.gaps/LW*100,gy=S.gaps/LH*100;
+ const top={floating:0,top:2.6,islands:3.8,dock:2.2,none:0}[S.bar];
+ const bot={floating:5.2,top:0,islands:0,dock:mon==="4k"?7.4:0,none:0}[S.bar];
+ const showTop=mon==="4k"||S.bar==="islands"||S.bar==="top";
+ const T=(showTop?top:0)+gy, B=100-(mon==="4k"?bot:0)-gy, H=B-T, L=gx, R=100-gx, Wd=R-L;
+ const K=mon==="4k"?["kitty","editor","browser"]:["browser","kitty","chat"];
+ if(S.layout==="tiling"){
+  if(mon==="4k"){const m=Wd*.56;return [[K[0],L,T,m-gx/2,H,1],[K[1],L+m+gx/2,T,Wd-m-gx/2,H/2-gy/2],[K[2],L+m+gx/2,T+H/2+gy/2,Wd-m-gx/2,H/2-gy/2]];}
+  const c=(Wd-2*gx)/3;return [[K[0],L,T,c,H],[K[1],L+c+gx,T,c,H,1],[K[2],L+2*(c+gx),T,c,H]];}
+ if(S.layout==="scrolling"){
+  if(mon==="4k"){const a=Wd*.6;return [["chat",-Wd*.4+L-gx,T,Wd*.4,H],[K[0],L+1.2,T,a,H,1],[K[1],L+1.2+a+gx,T,Wd*.36,H],["browser",L+1.2+a+gx+Wd*.36+gx,T,Wd*.5,H]];}
+  const c=Wd/3-gx;return [[K[0],L+.8,T,c,H],[K[1],L+.8+c+gx,T,c,H,1],[K[2],L+.8+2*(c+gx),T,c,H],["editor",L+.8+3*(c+gx),T,c,H]];}
+ if(S.layout==="focus"){
+  if(mon==="4k")return [[K[0],18,T+5,64,H-10,1]];
+  return [[K[0],24,T+6,52,H-12]];}
+ if(mon==="4k")return [[K[2],8,T+6,56,H*.72],[K[1],38,T+16,52,H*.66],[K[0],16,T+30,44,H*.58,1]];
+ return [[K[0],6,T+5,46,H*.8],[K[2],58,T+12,34,H*.7],[K[1],30,T+24,36,H*.62,1]];
+}
+
+/* mini window contents */
+function mini(kind,c){
+ const L=(w,col)=>`<div class="ln" style="width:${w}%;background:${col||c.muted}"></div>`;
+ if(kind==="kitty"){return `<div class="mini" style="color:${c.fg}">${promptHTML(c,true)} ls\n<span style="color:${c.ansi[4]}">bin</span>  <span style="color:${c.ansi[4]}">kitty</span>  install.sh\n${promptHTML(c,true)} ${cursorHTML(c)}</div>`}
+ if(kind==="editor"){const rows=[[0,40,c.ansi[5]],[1,55,c.ansi[4]],[2,35,c.ansi[2]],[2,60,c.fg],[1,20,c.ansi[5]],[0,0],[0,45,c.ansi[4]],[1,50,c.ansi[3]],[1,38,c.ansi[6]],[1,62,c.fg]];
+  return `<div style="padding:.8cqw 1cqw">${rows.map(([i,w,col])=>`<div style="height:1.35cqw;display:flex;align-items:center;padding-left:${i*1.2}cqw">${w?`<div style="height:.5cqw;width:${w}%;border-radius:.3cqw;background:${col};opacity:.85"></div>`:""}</div>`).join("")}</div>`}
+ if(kind==="browser"){return `<div style="display:flex;gap:.5cqw;align-items:center;padding:.5cqw .8cqw;background:${c.surf}"><i style="width:.7cqw;height:.7cqw;border-radius:50%;background:${c.acc}"></i><div style="flex:1;height:1.1cqw;border-radius:1cqw;background:${c.sel}"></div></div><div style="padding:1.2cqw 1.6cqw"><div style="height:3cqw;width:50%;border-radius:.4cqw;background:${c.acc};opacity:.85"></div>${L(90)}${L(80)}${L(66)}<div style="display:flex;gap:.8cqw;margin-top:.8cqw">${[1,2,3].map(()=>`<div style="flex:1;height:5cqw;border-radius:.4cqw;background:${c.sel}"></div>`).join("")}</div>${L(85)}${L(58)}</div>`}
+ return `<div style="display:flex;height:100%"><div style="width:22%;background:${c.surf};padding:.8cqw">${L(70)}${L(50)}${L(80)}${L(40)}</div><div style="flex:1;padding:1cqw">${[70,45,80,55].map((w,i)=>`<div style="display:flex;gap:.6cqw;margin-bottom:.9cqw"><i style="width:1.8cqw;height:1.8cqw;border-radius:50%;background:${c.ansi[i%2?5:6]}"></i><div style="flex:1">${L(25,c.acc)}${L(w)}</div></div>`).join("")}</div></div>`}
+
+function barHTML(mon,c){
+ if(S.bar==="none")return "";
+ const fg=c.fg,bgc=rgba(c.bg,.9),ws=`<span style="display:flex;gap:.6cqw;align-items:center"><i style="width:1.4cqw;height:.7cqw;border-radius:1cqw;background:${c.acc}"></i><i style="width:.7cqw;height:.7cqw;border-radius:50%;background:${c.muted}"></i><i style="width:.7cqw;height:.7cqw;border-radius:50%;background:${c.muted}"></i><i style="width:.7cqw;height:.7cqw;border-radius:50%;background:${c.muted}"></i></span>`;
+ const tray=`<span style="display:flex;gap:.7cqw;color:${c.muted}">♪ ◔ ▲ <b style="color:${fg}">14:32</b></span>`;
+ const r=S.radius/2560*100;
+ if(S.bar==="top")return `<div class="bar" style="left:0;right:0;top:0;height:2.6%;padding:0 1.2cqw;background:${bgc};color:${fg}">${ws}<span>${mon==="4k"?"kitty — ~/rice":""}</span>${tray}</div>`;
+ if(S.bar==="islands"){const I=(l,w,h)=>`<div class="bar" style="left:${l}%;width:${w}%;top:.9%;height:2.9%;justify-content:center;gap:.8cqw;border-radius:${Math.max(r,.4)}cqw;background:${bgc};color:${fg};border:.08cqw solid ${c.sel}">${h}</div>`;
+  return I(.8,13,ws)+I(40,20,`<b>14:32</b><span style="color:${c.muted}">Thu 26 Nov</span>`)+I(86.2,13,`<span style="color:${c.ansi[2]}">CPU 41°</span><span style="color:${c.ansi[4]}">GPU 52°</span>`);}
+ if(mon!=="4k")return "";
+ if(S.bar==="floating")return `<div class="bar" style="left:1.2%;right:1.2%;bottom:1%;height:4.2%;padding:0 1.2cqw;border-radius:${Math.max(r*1.2,.5)}cqw;background:${bgc};color:${fg}"><span style="color:${c.acc};font-size:1.3cqw">◆</span><span style="display:flex;gap:.8cqw">${c.ansi.slice(1,7).map(x=>`<i style="width:2.2cqw;height:2.2cqw;border-radius:.5cqw;background:${x};opacity:.9"></i>`).join("")}</span>${tray}</div>`;
+ return `<div class="bar" style="left:0;right:0;top:0;height:2.2%;padding:0 1.2cqw;background:${bgc};color:${fg};font-size:.8cqw"><b>◆ kitty</b><span>File  Edit  View</span>${tray}</div><div class="bar" style="left:31%;width:38%;bottom:1.2%;height:6%;justify-content:center;gap:1cqw;border-radius:1.4cqw;background:${rgba(c.surf,.75)};backdrop-filter:blur(6px)">${c.ansi.slice(1,8).map(x=>`<i style="width:3.6cqw;height:3.6cqw;border-radius:.9cqw;background:${x}"></i>`).join("")}</div>`;
+}
+
+function renderScreen(mon){
+ const c=scheme(),el=document.getElementById(mon==="4k"?"s4k":"suw");
+ el.style.backgroundImage=`url(img/${S.wall}-${mon==="4k"?"4k":"uw"}.jpg)`;
+ const radius=S.radius/(mon==="4k"?2560:3440)*100, bw=S.border/(mon==="4k"?2560:3440)*100*1.6;
+ const wins=rects(mon).map(([kind,x,y,w,h,focus])=>{
+  const op=kind==="kitty"?S.opacity/100:1;
+  const bg=kind==="kitty"?rgba(c.bg,op):c.bg;
+  const border=S.border?`box-shadow:0 0 0 ${bw}cqw ${focus?c.acc:c.sel}${S.layout==="floating"?`,0 1cqw 2.4cqw -.6cqw #0008`:""};`:(S.layout==="floating"||S.layout==="focus"?"box-shadow:0 1cqw 2.4cqw -.6cqw #0008;":"");
+  const blur=kind==="kitty"&&S.blur&&op<1?"backdrop-filter:blur(.8cqw);":"";
+  return `<div class="w" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;border-radius:${radius}cqw;background:${bg};color:${c.fg};${border}${blur}">${mini(kind,c)}</div>`}).join("");
+ el.innerHTML=wins+barHTML(mon,c);
+}
+
+/* prompts */
+const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+function cursorHTML(c){return `<span class="cur ${S.cursor}" style="background:${c.fg}"></span>`}
+function promptHTML(c,small){
+ const a=c.ansi,dir="~/rice",br="main";
+ switch(S.prompt){
+  case "minimal":return `<span style="color:${c.ansi[4]}">${dir}</span> <b style="color:${c.acc}">❯</b>`;
+  case "pure":return small?`<span style="color:${a[4]}">${dir}</span> <span style="color:${c.muted}">${br}*</span>\n<b style="color:${a[5]}">❯</b>`:`<span style="color:${a[4]}">${dir}</span> <span style="color:${c.muted}">${br}*</span> <span style="color:${a[3]}">2s</span>\n<b style="color:${a[5]}">❯</b>`;
+  case "powerline":return `<span class="pl"><i style="background:${c.acc};color:${c.bg}"><b>you</b></i><i style="background:${a[4]};color:${c.bg}">${dir}</i><i style="background:${c.sel};color:${c.fg}">⎇ ${br}</i></span> `;
+  case "lean":return `<span style="color:${a[4]}"><b>${dir}</b></span> <span style="color:${a[2]}">${br}</span> <b style="color:${a[2]}">❯</b>`;
+  case "starship":return small?`<b style="color:${a[6]}">rice</b> on <b style="color:${a[5]}">⎇ ${br}</b>\n<b style="color:${a[2]}">❯</b>`:`<b style="color:${a[6]}">rice</b> on <b style="color:${a[5]}">⎇ ${br}</b> <b style="color:${a[1]}">[!?]</b> via <b style="color:${a[3]}">py v3.13.1</b>\n<b style="color:${a[2]}">❯</b>`;
+  default:return `<b style="color:${a[2]}">you@bazzite</b>:<b style="color:${a[4]}">${dir}</b>$`;}
+}
+function rightInfo(c){return S.prompt==="lean"?`<span style="float:right;color:${c.muted}">took 2s · 14:32</span>`:""}
+
+function bigTerminal(){
+ const c=scheme(),a=c.ansi,b=c.bright;
+ const ts=document.getElementById("termstage"),k=document.getElementById("kitty");
+ ts.style.backgroundImage=`url(img/${S.wall}-4k.jpg)`;
+ const op=S.opacity/100;
+ k.style.cssText=`--rad:${S.radius}px;background:${rgba(c.bg,op)};${S.blur&&op<1?"backdrop-filter:blur(18px);":""}color:${c.fg};font-family:"${S.font}",ui-monospace,monospace;font-size:${S.fsize*1.08}px;font-variant-ligatures:${S.ligs?"normal":"none"};${S.border?`box-shadow:0 0 0 ${S.border}px ${c.acc},0 24px 60px -20px #000a;`:""}`;
+ // tab bar
+ const tabNames=["1: zsh","2: nvim","3: btop"];let tabs="";
+ if(S.tabs!=="hidden"){
+  const tb=rgba(mix(c.bg,"#000000",c.light?.04:.25),Math.max(op,.85));
+  if(S.tabs==="powerline")tabs=`<div class="tabs" style="background:${tb}">${tabNames.map((t,i)=>`<span style="background:${i?c.surf:c.acc};color:${i?c.muted:c.bg};${i?"":"font-weight:700;"}clip-path:polygon(0 0,calc(100% - .7em) 0,100% 50%,calc(100% - .7em) 100%,0 100%);padding-right:1.6em;margin-right:-.4em;border-radius:${i?0:"0"}">${t}</span>`).join("")}</div>`;
+  else if(S.tabs==="slant")tabs=`<div class="tabs" style="background:${tb};padding-left:.6em">${tabNames.map((t,i)=>`<span style="background:${i?c.surf:c.acc};color:${i?c.muted:c.bg};clip-path:polygon(.6em 0,100% 0,calc(100% - .6em) 100%,0 100%);margin-right:-.2em">${t}</span>`).join("")}</div>`;
+  else tabs=`<div class="tabs" style="background:${tb}">${tabNames.map((t,i)=>`<span style="color:${i?c.muted:c.fg};${i?"":"font-weight:700;"}${i<2?`border-right:1px solid ${c.sel};`:""}">${t}</span>`).join("")}</div>`;}
+ const P=promptHTML(c,false),R=rightInfo(c),nl=S.prompt==="pure"||S.prompt==="starship"?"\n":"";
+ const ico=(ch,col)=>S.icons?`<span style="color:${col}">${ch}</span> `:"";
+ const cmd=(t)=>S.hl?`<span style="color:${a[2]}">${t.split(" ")[0]}</span>${t.slice(t.indexOf(" "))}`:t;
+ let out="";
+ if(S.fetch){const logo=[" ▄▄▄▄▄ "," █ ▄▄█ "," █▄▄▄█ ","       "];const info=[[`<b style="color:${c.acc}">you</b>@<b style="color:${c.acc}">bazzite</b>`,""],["OS","Bazzite 45 (Kinoite)"],["WM",{floating:"KWin",tiling:"KWin + Krohnkite",scrolling:"niri",focus:"KWin"}[S.layout]],["Theme",scheme().name]];
+  out+=info.map(([k,v],i)=>`<span style="color:${c.acc}">${logo[i]}</span>  ${i?`<span style="color:${a[4]}">${k.padEnd(6)}</span>${esc(v)}`:k}`).join("\n")+`\n         ${a.map(x=>`<span style="color:${x}">██</span>`).join("")}\n         ${b.map(x=>`<span style="color:${x}">██</span>`).join("")}\n\n`;}
+ out+=`${R}${P} ${cmd(S.icons?"eza -l --icons":"ls -l")}\n`;
+ const rows=[["drwxr-xr-x","bin",1,"▣"],["drwxr-xr-x","kitty",1,"▣"],["drwxr-xr-x","wallpapers",1,"▣"],[".rwxr-xr-x","install.sh",0,"▷"],[".rw-r--r--","palettes.json",0,"{}"]];
+ out+=rows.map(([p,n,d,i])=>`<span style="color:${d?a[4]:c.muted}">${p}</span>  <span style="color:${a[3]}">you</span>  <span style="color:${a[6]}">26 Nov 14:02</span>  ${ico(i,d?a[4]:a[2])}${d?`<b style="color:${a[4]}">${n}</b>`:n}`).join("\n");
+ out+=`\n${nl}${P} ${cmd("git status -sb")}\n<span style="color:${a[2]}">## main</span>...<span style="color:${a[1]}">origin/main</span> [ahead 1]\n <span style="color:${a[1]}">M</span> kitty/kitty.conf\n<span style="color:${a[1]}">??</span> wallpapers/minimal/\n${nl}${P} ${S.hl?`<span style="color:${a[2]}">git</span>`:"git"} ch${cursorHTML(c)}${S.suggest?`<span style="color:${c.muted};opacity:.75">eckout -b minimal-rice</span>`:""}`;
+ k.innerHTML=tabs+`<pre class="tout" style="padding:${Math.max(S.pad,4)}px ${Math.max(S.pad,4)+4}px">${out}</pre>`;
+}
+
+/* generated config */
+function configs(){
+ const c=scheme(),a=c.ansi,b=c.bright;
+ const kitty=`font_family          ${FONTS[S.font]}
+font_size            ${S.fsize}
+disable_ligatures    ${S.ligs?"cursor":"always"}
+window_padding_width ${S.pad}
+hide_window_decorations yes
+background_opacity   ${(S.opacity/100).toFixed(2)}
+background_blur      ${S.blur?24:0}
+cursor_shape         ${S.cursor}
+cursor_trail         3
+${S.tabs==="hidden"?"tab_bar_style        hidden":`tab_bar_style        ${S.tabs}${S.tabs==="powerline"?"\ntab_powerline_style  angled":""}
+tab_bar_edge         top`}
+${S.border?`active_border_color  ${c.acc}\ninactive_border_color ${c.sel}\nwindow_border_width  ${S.border}pt`:""}
+shell /home/linuxbrew/.linuxbrew/bin/zsh --login
+
+# ${c.name}
+background ${c.bg}
+foreground ${c.fg}
+cursor     ${c.fg}
+selection_background ${c.sel}
+url_color  ${c.acc}
+active_tab_background   ${c.acc}
+active_tab_foreground   ${c.bg}
+inactive_tab_background ${c.surf}
+inactive_tab_foreground ${c.muted}
+${a.map((x,i)=>`color${i}  ${x}`).join("\n")}
+${b.map((x,i)=>`color${i+8} ${x}`).join("\n")}`.replace(/\n{3,}/g,"\n\n");
+ const star={
+  minimal:`add_newline = false\nformat = "$directory$character"\n\n[directory]\nstyle = "${a[4]}"\nformat = "[$path]($style) "\n\n[character]\nsuccess_symbol = "[❯](bold ${c.acc})"\nerror_symbol = "[❯](bold ${a[1]})"`,
+  pure:`add_newline = true\nformat = """$directory$git_branch$git_status$cmd_duration$line_break$character"""\n\n[directory]\nstyle = "${a[4]}"\n\n[git_branch]\nformat = "[$branch]($style)"\nstyle = "${c.muted}"\n\n[git_status]\nformat = "[$modified]($style) "\nmodified = "*"\nstyle = "${c.muted}"\n\n[cmd_duration]\nformat = "[$duration]($style) "\nstyle = "${a[3]}"\n\n[character]\nsuccess_symbol = "[❯](${a[5]})"\nerror_symbol = "[❯](${a[1]})"`,
+  powerline:`format = """[ $username ](bg:${c.acc} fg:${c.bg})[\\ue0b0](fg:${c.acc} bg:${a[4]})[ $directory ](bg:${a[4]} fg:${c.bg})[\\ue0b0](fg:${a[4]} bg:${c.sel})[ $git_branch ](bg:${c.sel} fg:${c.fg})[\\ue0b0](fg:${c.sel}) """\n\n[username]\nshow_always = true\nformat = "$user"\n\n[directory]\nformat = "$path"\n\n[git_branch]\nformat = "$symbol$branch"\nsymbol = "\\ue0a0 "`,
+  lean:`add_newline = false\nformat = "$directory$git_branch$character"\nright_format = "$cmd_duration$time"\n\n[directory]\nstyle = "bold ${a[4]}"\n\n[git_branch]\nformat = "[$branch]($style) "\nstyle = "${a[2]}"\n\n[time]\ndisabled = false\nformat = "[$time]($style)"\ntime_format = "%H:%M"\nstyle = "${c.muted}"\n\n[character]\nsuccess_symbol = "[❯](bold ${a[2]})"`,
+  starship:`# Starship's defaults already give this look.\n# Only the palette is set here.\n[character]\nsuccess_symbol = "[❯](bold ${a[2]})"\nerror_symbol = "[❯](bold ${a[1]})"\n\n[directory]\nstyle = "bold ${a[6]}"\n\n[git_branch]\nstyle = "bold ${a[5]}"`,
+  classic:`add_newline = false\nformat = "$username@$hostname:$directory\\\\$ "\n\n[username]\nshow_always = true\nformat = "[$user]($style)"\nstyle_user = "bold ${a[2]}"\n\n[hostname]\nssh_only = false\nformat = "[$hostname]($style)"\nstyle = "bold ${a[2]}"\n\n[directory]\nformat = "[$path]($style)"\nstyle = "bold ${a[4]}"\ntruncation_length = 0`}[S.prompt];
+ const zsh=`# brew install zsh starship ${[S.suggest&&"zsh-autosuggestions",S.hl&&"zsh-syntax-highlighting",S.icons&&"eza"].filter(Boolean).join(" ")}
+B=/home/linuxbrew/.linuxbrew/share
+${S.suggest?`source $B/zsh-autosuggestions/zsh-autosuggestions.zsh\nZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=${c.muted}'\n`:""}eval "$(starship init zsh)"
+eval "$(zoxide init zsh --cmd cd)"
+${S.icons?`alias ls='eza --icons=auto --group-directories-first'\nalias ll='eza -l --icons=auto --git'\n`:"alias ll='ls -lh --color=auto'\n"}${S.fetch?"fastfetch --logo-type small\n":""}${S.hl?"# keep this last\nsource $B/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh\n":""}`;
+ document.getElementById("cKitty").textContent=kitty;
+ document.getElementById("cStar").textContent=star;
+ document.getElementById("cZsh").textContent=zsh;
+ const wm={floating:["KWin, floating","Plasma's normal window manager. Snap with Meta+arrows."],tiling:["KWin + Krohnkite",`Install from System Settings → KWin Scripts. Gaps ${S.gaps}px.`],scrolling:["niri","rpm-ostree install niri, reboot, pick niri at login. gaps "+S.gaps+" in config.kdl."],focus:["KWin + Krohnkite Monocle","One maximized window per screen, Meta+M to toggle."]}[S.layout];
+ const bar={floating:["Plasma floating panel","Default Plasma 6 panel, set to Floating at the bottom."],top:["Thin top panel","Plasma panel at the top, height 32, Opaque. On one screen or both."],islands:["Waybar islands","Waybar with separate modules and rounded borders. Needs niri or Hyprland."],dock:["Top bar + dock","Plasma: a thin top panel plus a centered icons-only panel at the bottom set to Dodge windows."],none:["No bar","Panel set to Auto-hide. Use KRunner (Alt+Space) to launch apps."]}[S.bar];
+ document.getElementById("notes").innerHTML=[["Window manager",...wm],["Bar",...bar],["Colors",c.name,`Accent ${c.acc}. ${c.light?"Light: use Breeze Light.":"Dark: use Breeze Dark with this accent."}`],["Wallpaper",WALLS[S.wall].name,`rice/wallpapers/minimal/${S.wall}-4k.png and -ultrawide.png`]].map(([t,h,p])=>`<div class="note"><span class="eyebrow">${t}</span><b>${esc(h)}</b><span style="color:var(--muted)">${esc(p)}</span></div>`).join("");
+}
+
+/* controls */
+const $=id=>document.getElementById(id);
+function seg(id,opts){$(id).innerHTML=Object.entries(opts).map(([k,v])=>`<button type="button" data-k="${k}">${v}</button>`).join("");$(id).addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;S[id]=b.dataset.k;clearPreset();render()})}
+$("walls").innerHTML=Object.entries(WALLS).map(([k,w])=>`<button type="button" data-k="${k}" title="${w.name}" aria-label="${w.name}" style="background-image:url(img/${k}-4k.jpg)"></button>`).join("");
+$("walls").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;S.wall=b.dataset.k;clearPreset();render()});
+$("scheme").innerHTML=Object.entries(SCHEMES).map(([k,s])=>`<option value="${k}">${s.name}</option>`).join("");
+$("font").innerHTML=Object.keys(FONTS).map(f=>`<option>${f}</option>`).join("");
+$("prompt").innerHTML=Object.entries(PROMPTS).map(([k,v])=>`<option value="${k}">${v}</option>`).join("");
+seg("bar",BARS);seg("layout",LAYOUTS);seg("tabs",TABS);seg("cursor",CURSORS);
+["scheme","font","prompt"].forEach(id=>$(id).addEventListener("change",()=>{S[id]=$(id).value;clearPreset();render()}));
+["gaps","radius","border","fsize","pad","opacity"].forEach(id=>$(id).addEventListener("input",()=>{S[id]=+$(id).value;clearPreset();render()}));
+["blur","ligs","suggest","hl","fetch","icons"].forEach(id=>$(id).addEventListener("change",()=>{S[id]=$(id).checked;clearPreset();render()}));
+$("presets").innerHTML=`<span class="eyebrow" style="margin-right:4px">Presets</span>`+Object.entries(PRESETS).map(([k,p])=>`<button class="preset" type="button" data-k="${k}" aria-pressed="false">${p.label}<small>${p.d}</small></button>`).join("");
+let active=PRESETS[location.hash.slice(1)]?location.hash.slice(1):"oled";S={...PRESETS[active].s};
+$("presets").addEventListener("click",e=>{const b=e.target.closest(".preset");if(!b)return;active=b.dataset.k;S={...PRESETS[active].s};try{history.replaceState(null,"","#"+active)}catch(_){}render()});
+function clearPreset(){active=null}
+document.querySelectorAll(".copy").forEach(b=>b.addEventListener("click",()=>{const pre=$(b.dataset.t);navigator.clipboard.writeText(pre.textContent).then(()=>{b.textContent="Copied";setTimeout(()=>b.textContent="Copy",1400)}).catch(()=>{const r=document.createRange();r.selectNodeContents(pre);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent="Ctrl+C"})}));
+
+function render(){
+ document.querySelectorAll(".preset").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===active));
+ document.querySelectorAll("#walls button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===S.wall));
+ ["bar","layout","tabs","cursor"].forEach(id=>$(id).querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===S[id])));
+ ["scheme","font","prompt"].forEach(id=>$(id).value=S[id]);
+ ["gaps","radius","border","fsize","pad","opacity"].forEach(id=>$(id).value=S[id]);
+ ["blur","ligs","suggest","hl","fetch","icons"].forEach(id=>$(id).checked=S[id]);
+ $("gapsV").textContent=S.gaps+"px";$("radiusV").textContent=S.radius+"px";$("borderV").textContent=S.border+"px";$("fsizeV").textContent=S.fsize+"pt";$("padV").textContent=S.pad+"px";$("opacityV").textContent=S.opacity+"%";
+ renderScreen("4k");renderScreen("uw");bigTerminal();configs();
+}
+render();
+</script>

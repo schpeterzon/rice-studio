@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Installs Rice Studio for this user. Changes no desktop or terminal settings:
+# it only adds the app, its wallpapers and a menu entry. Remove with ./uninstall.sh
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")" && pwd)"
+APPDATA="$HOME/.local/share/rice-studio"
+mkdir -p "$APPDATA/app" "$HOME/.local/bin" "$HOME/.local/share/applications"
+rm -rf "$APPDATA/app/ricestudio" "$APPDATA/app/data"
+cp -r "$SRC/ricestudio" "$SRC/data" "$APPDATA/app/"
+find "$APPDATA/app" -name __pycache__ -prune -exec rm -rf {} +
+if [[ -d "$SRC/../wallpapers" ]]; then
+  echo "Copying wallpapers…"
+  mkdir -p "$APPDATA/wallpapers"
+  cp -r "$SRC/../wallpapers/." "$APPDATA/wallpapers/"
+  rm -f "$APPDATA/wallpapers/minimal/palettes.json"
+fi
+install -m 755 "$SRC/bin/rice-studio" "$HOME/.local/bin/rice-studio"
+cat > "$HOME/.local/share/applications/dev.rice.Studio.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Rice Studio
+GenericName=Desktop Looks
+Comment=Change, preview and save whole-desktop themes: wallpapers, colours, panels, widgets, terminal and prompt
+Exec=$HOME/.local/bin/rice-studio
+Icon=preferences-desktop-theme
+Categories=Settings;DesktopSettings;Qt;GTK;
+Keywords=theme;wallpaper;rice;kitty;zsh;panel;widgets;preset;
+StartupNotify=true
+DESK
+update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+# The older rice-theme timer would fight with Rice Studio's schedule
+systemctl --user disable --now rice-theme.timer 2>/dev/null || true
+echo "Rice Studio installed. Open it from the app menu, or run: rice-studio"

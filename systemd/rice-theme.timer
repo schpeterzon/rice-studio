@@ -1,0 +1,8 @@
+[Unit]
+Description=Check rice theme at 07:00, 17:00, 21:00 and on login
+[Timer]
+OnCalendar=*-*-* 07,17,21:00:05
+OnStartupSec=20
+Persistent=true
+[Install]
+WantedBy=timers.target

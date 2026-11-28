@@ -1,0 +1,10 @@
+{
+ "day":   {"name":"Fjord Morning","bg":"#eef2f3","fg":"#2d3d4a","cursor":"#4b6a80","sel":"#c9d8e2","accent":"#4b6a80","surface":"#ffffff","muted":"#6b7d89",
+   "ansi":["#2d3d4a","#b5534a","#4f7f4e","#9a7428","#3f6f96","#8a5d8f","#357f84","#c9d3d8","#5c6f7d","#c96a5f","#62925f","#b38a35","#5585ad","#9e72a3","#479599","#e3e9ec"]},
+ "night": {"name":"Lantern Tide","bg":"#000000","fg":"#c8cde6","cursor":"#efe7cf","sel":"#1c2450","accent":"#7f9cf5","surface":"#0b0e1c","muted":"#6a7196",
+   "ansi":["#0d1226","#e07a8a","#7fd1a8","#e6c98a","#7f9cf5","#b49cff","#5fd4c4","#b8bdd6","#3a4370","#ff95a3","#9ae8c0","#f2dca8","#9fb6ff","#ccb8ff","#7fe8da","#eef0ff"]},
+ "neutral-moss": {"name":"Moss & Stone","bg":"#262d29","fg":"#d3d8cc","cursor":"#d8bd86","sel":"#3f4b43","accent":"#9fb58a","surface":"#303833","muted":"#8a968c",
+   "ansi":["#303a34","#d0806f","#9fb58a","#d8bd86","#8aa8b4","#c09aa8","#8fbfa8","#c9c1ae","#56635a","#e3988a","#b5cb9f","#e8cf9c","#a3c0cb","#d4b0bd","#a8d4bf","#ece6d6"]},
+ "neutral-slate": {"name":"Slate Bauhaus","bg":"#2b3239","fg":"#d8dde2","cursor":"#c9b48c","sel":"#45505c","accent":"#c9b48c","surface":"#343c45","muted":"#8a96a3",
+   "ansi":["#343c45","#d08770","#9db48a","#c9b48c","#8aa4c0","#b498b8","#86b4b4","#c4ccd4","#56677a","#e09a84","#b2c9a0","#dcc8a2","#a3bcd6","#c8aecc","#9ccaca","#eef1f4"]}
+}

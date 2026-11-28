@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# rice-restore [backup-name]: puts back everything rice-backup saved and switches off the rice timer.
+set -euo pipefail
+ROOT="$HOME/.local/state/rice-backups"
+if [[ ${1:-} == --list ]]; then ls -1 "$ROOT" | grep -v latest; exit 0; fi
+B="$ROOT/${1:-latest}"; [[ -d $B ]] || { echo "No backup at $B (see: rice-restore --list)" >&2; exit 1; }
+B=$(readlink -f "$B")
+
+# 1) Stop automatic theme switching
+systemctl --user disable --now rice-theme.timer 2>/dev/null || true
+rm -f ~/.config/systemd/user/rice-theme.{timer,service}; systemctl --user daemon-reload 2>/dev/null || true
+
+# 2) Config files: put saved ones back, remove ones that did not exist before
+while read -r f; do
+  rm -rf "$f"; mkdir -p "$(dirname "$f")"; cp -a "$B/files$f" "$f"
+done < <(grep -v 'plasma-org.kde.plasma.desktop-appletsrc' "$B/present" 2>/dev/null || true)
+while read -r f; do rm -rf "$f"; done < "$B/absent" 2>/dev/null || true
+
+# 3) Tell running apps the colours changed (kdeglobals was restored above)
+dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0 || true
+dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:2 int32:0 || true
+
+# 4) Wallpapers per desktop
+js="const saved = [$(paste -sd, "$B/wallpapers.jsonl")];
+for (const d of desktops()) {
+  const s = saved.find(x => x.id === d.id) || saved.find(x => x.screen === d.screen);
+  if (!s) continue;
+  d.wallpaperPlugin = s.plugin;
+  d.currentConfigGroup = ['Wallpaper', s.plugin, 'General'];
+  if (s.image) d.writeConfig('Image', s.image);
+  if (s.fill !== '') d.writeConfig('FillMode', s.fill);
+}"
+qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$js" >/dev/null
+
+# 5) Running kitty windows go back to their own colours
+for s in $(ss -lx 2>/dev/null | grep -o '@kitty-[0-9]*' | sort -u); do
+  kitten @ --to "unix:$s" set-colors --all --reset 2>/dev/null || true
+done
+
+rm -f ~/.local/bin/rice-theme "$HOME/.local/share/rice/.current"
+echo "Restored from $B"
+echo "Close and reopen kitty to fully reload its config. Some apps may need a restart to pick up colours."

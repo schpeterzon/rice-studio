@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# rice-backup: saves your current desktop + terminal setup so rice-restore can bring it back.
+# Saves: wallpaper per screen, lock screen, Plasma colours/accent, kitty, zsh, starship.
+set -euo pipefail
+ROOT="$HOME/.local/state/rice-backups"; TS=$(date +%Y%m%d-%H%M%S); B="$ROOT/$TS"
+mkdir -p "$B/files"
+save() { [[ -e $1 ]] && { mkdir -p "$B/files$(dirname "$1")"; cp -a "$1" "$B/files$1"; echo "$1" >> "$B/present"; } || echo "$1" >> "$B/absent"; }
+save "$HOME/.config/kitty"
+save "$HOME/.zshrc"
+save "$HOME/.config/starship.toml"
+save "$HOME/.config/kdeglobals"
+save "$HOME/.config/kscreenlockerrc"
+save "$HOME/.config/plasma-org.kde.plasma.desktop-appletsrc"   # reference copy only
+# Wallpaper per desktop, as a ready-to-run Plasma script
+qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript '
+var out = [];
+for (const d of desktops()) {
+  const plugin = d.wallpaperPlugin;
+  d.currentConfigGroup = ["Wallpaper", plugin, "General"];
+  out.push(JSON.stringify({id: d.id, screen: d.screen, plugin: plugin, image: d.readConfig("Image"), fill: d.readConfig("FillMode")}));
+}
+print(out.join("\n"));' > "$B/wallpapers.jsonl"
+ln -sfn "$B" "$ROOT/latest"
+echo "Backup saved: $B"
+echo "Restore any time with: rice-restore   (or: rice-restore $TS)"

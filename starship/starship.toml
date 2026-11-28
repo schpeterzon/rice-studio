@@ -1,0 +1,90 @@
+# Starship prompt - palette is switched by rice-theme (line below)
+palette = "night"
+add_newline = false
+format = """$os$username$directory$git_branch$git_status$python$nodejs$rust$cmd_duration$line_break$character"""
+
+[os]
+disabled = false
+style = "fg:accent"
+[os.symbols]
+Bazzite = " "
+Fedora = " "
+Linux = " "
+Unknown = " "
+Arch = " "
+Debian = " "
+Ubuntu = " "
+Macos = " "
+Windows = " "
+
+[username]
+show_always = true
+style_user = "fg:muted"
+format = "[$user]($style) "
+
+[directory]
+style = "bold fg:accent2"
+truncation_length = 3
+truncate_to_repo = true
+read_only = " "
+format = "[ $path]($style)[$read_only]($style) "
+
+[git_branch]
+symbol = " "
+style = "fg:green"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "fg:yellow"
+format = "([$all_status$ahead_behind]($style) )"
+
+[cmd_duration]
+min_time = 2000
+style = "fg:muted"
+format = "[ $duration]($style) "
+
+[python]
+format = "[ $version]($style) "
+style = "fg:yellow"
+[nodejs]
+format = "[ $version]($style) "
+style = "fg:green"
+[rust]
+format = "[ $version]($style) "
+style = "fg:red"
+
+[character]
+success_symbol = "[❯](bold fg:accent)"
+error_symbol = "[❯](bold fg:red)"
+
+[palettes.day]
+accent = "#4b6a80"
+accent2 = "#3f6f96"
+muted = "#6b7d89"
+green = "#4f7f4e"
+yellow = "#9a7428"
+red = "#b5534a"
+
+[palettes.night]
+accent = "#7f9cf5"
+accent2 = "#7f9cf5"
+muted = "#6a7196"
+green = "#7fd1a8"
+yellow = "#e6c98a"
+red = "#e07a8a"
+
+[palettes.moss]
+accent = "#9fb58a"
+accent2 = "#8aa8b4"
+muted = "#8a968c"
+green = "#9fb58a"
+yellow = "#d8bd86"
+red = "#d0806f"
+
+[palettes.slate]
+accent = "#c9b48c"
+accent2 = "#a3bcd6"
+muted = "#8a96a3"
+green = "#9db48a"
+yellow = "#c9b48c"
+red = "#d08770"

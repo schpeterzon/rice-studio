@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Rice Studio: change and save whole-desktop looks for KDE Plasma, kitty and zsh.
+
+  rice-studio                     open the app
+  rice-studio list                list presets
+  rice-studio apply NAME [--no-layout] [--only wallpaper,theme,...]
+  rice-studio snapshot NAME       save the current desktop as a preset
+  rice-studio restore             go back to the latest restore point
+  rice-studio restore-points      list restore points
+"""
+import os, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent.parent
+for cand in (here, Path.home() / ".local/share/rice-studio/app"):
+    if (cand / "ricestudio").is_dir():
+        sys.path.insert(0, str(cand))
+        break
+
+def cli(argv):
+    from ricestudio import core
+    cmd = argv[0]
+    if cmd not in ("-h", "--help", "help"):
+        core.ensure_builtins()  # first run: built-in looks + snapshot of the original desktop
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    if cmd == "list":
+        cur = core.current_preset_id()
+        for p in core.list_presets():
+            print(("* " if p.id == cur else "  ") + p.name + (f"   ({p.data['description']})" if p.data.get("description") else ""))
+        return 0
+    if cmd in ("apply", "apply-scheduled"):
+        if cmd == "apply-scheduled":
+            ref = core.scheduled_preset()
+            p = core.preset_by_builtin_or_id(ref) if ref else None
+            parts = ["wallpaper", "theme", "terminal", "shell"]
+            rp = False
+            if p and p.id == core.current_preset_id():
+                return 0
+        else:
+            if len(argv) < 2:
+                print("usage: rice-studio apply NAME"); return 2
+            name = " ".join(a for a in argv[1:] if not a.startswith("--"))
+            p = core.find_preset(name)
+            parts = list(core.PARTS)
+            if "--no-layout" in argv:
+                parts.remove("layout")
+            for a in argv:
+                if a.startswith("--only="):
+                    parts = a.split("=", 1)[1].split(",")
+            rp = True
+        if not p:
+            print("No such preset. Try: rice-studio list"); return 1
+        errs = core.apply(p, parts, lambda m: print("  " + m), restore_point=rp)
+        return 1 if errs else 0
+    if cmd == "snapshot":
+        p = core.capture_current(" ".join(argv[1:]) or "Snapshot")
+        try:
+            from ricestudio import render
+            render.render_preview_png(p, p.path / "preview.png")
+        except Exception:
+            pass
+        print(f"Saved preset: {p.name}"); return 0
+    if cmd == "restore-points":
+        for b in core.list_backups():
+            print(b.data["created"].replace("T", " "), "-", b.data.get("description", ""))
+        return 0
+    if cmd == "restore":
+        bs = core.list_backups()
+        if not bs:
+            print("No restore points yet"); return 1
+        core.apply(bs[0], list(core.PARTS), lambda m: print("  " + m), restore_point=False)
+        return 0
+    print(__doc__); return 2
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        sys.exit(cli(sys.argv[1:]))
+    from ricestudio import app
+    sys.exit(app.main())
