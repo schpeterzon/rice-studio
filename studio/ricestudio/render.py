@@ -168,6 +168,11 @@ def _draw_panel(cr, x, y, w, h, k, p, sc, accent):
     if horiz:
         px, pw, ph = x + m, w - 2 * m, t
         py = y + h - t - m if loc == "bottom" else y + m
+        if p.get("fit"):   # a dock: only as wide as its content, centred
+            u = t * 0.62
+            need = sum(u * 1.35 * 7 if wd["name"].startswith("Taskbar") else u * 1.5 for wd in p["widgets"]) + t * 0.6
+            pw = min(pw, need)
+            px = x + (w - pw) / 2
     else:
         py, ph, pw = y + m, h - 2 * m, t
         px = x + w - t - m if loc == "right" else x + m
@@ -203,6 +208,10 @@ def _draw_panel(cr, x, y, w, h, k, p, sc, accent):
                 pos += unit * 1.35
         elif nm == "Spacer":
             pos += unit * 0.7
+        elif nm == "Global menu" and horiz:
+            for word in ("File", "Edit", "View", "Help"):
+                ww, _ = text(cr, word, pos, py + ph / 2 - unit * 0.36, unit * 0.62, sc["window_fg"], bold=word == "File")
+                pos += ww + unit * 0.8
         elif nm in ("App menu", "App dashboard"):
             icon(pos, unit, accent, 1, "dot")
             pos += unit * 1.5
@@ -348,7 +357,16 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
     pad = T.get("padding", 14) * scale
     fs = 15 * scale * (T.get("size", 12.5) / 12.5)
     raw = T.get("mode") == "raw"
-    r = (T.get("radius", 12) if T.get("rounded", True) else 1.5) * scale if not raw else 8 * scale
+    # Corners as they will really look on this PC: rounded by the effect, by the title bar's
+    # window theme (top corners), or square (kitty alone can't round its window)
+    if raw:
+        r = 8 * scale
+    elif T.get("rounded", True) and core.corners_installed():
+        r = T.get("radius", 12) * scale
+    elif T.get("titlebar"):
+        r = 8 * scale
+    else:
+        r = 1.5 * scale
     bar = T.get("titlebar") and not raw
     y0 = y
     cr.save()
@@ -438,10 +456,14 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
     cr.fill()
     cr.restore()
     # border
-    rrect(cr, x + 0.5, y0 + 0.5, w - 1, h - 1, r)
-    cr.set_source_rgba(*hex2rgb(acc, 0.45))
-    cr.set_line_width(max(0.8, scale * 1.2))
-    cr.stroke()
+    bw = 0 if raw else int(T.get("border", 0) or 0)
+    if bw > 0:   # the border the preset really sets (kitty's or the Rounded Corners outline)
+        bwp = max(1.0, bw * scale)
+        rr = r
+        rrect(cr, x + bwp / 2, y0 + bwp / 2, w - bwp, h - bwp, max(0, rr - bwp / 2))
+        cr.set_source_rgba(*hex2rgb(T.get("border_color") or acc))
+        cr.set_line_width(bwp)
+        cr.stroke()
 
 
 def render_preview_png(preset, path, W=1200, H=420):

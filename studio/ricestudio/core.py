@@ -80,8 +80,11 @@ for d in (PRESETS, BACKUPS, THUMBS):
 
 # ---------------------------------------------------------------- shell helpers
 def run(cmd, timeout=40, check=False, input=None):
+    env = None
+    if cmd and str(cmd[0]).startswith("plasma-apply-") and not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input, env=env)
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         if check:
             raise RuntimeError(f"{cmd[0]}: {e}")
@@ -277,6 +280,98 @@ def decorations():
                     out.append(("org.kde.kwin.aurorae", "__aurorae__svg__" + t.name, t.name))
     return out
 
+def global_themes():
+    """Installed global themes: {id: {name, path, has_layout, preview}}."""
+    out = {}
+    for d in _dirs("/usr/share/plasma/look-and-feel", "~/.local/share/plasma/look-and-feel"):
+        if not d.exists():
+            continue
+        for p in sorted(d.iterdir()):
+            if not (p / "contents").is_dir():
+                continue
+            name = p.name
+            try:
+                meta = json.loads((p / "metadata.json").read_text())
+                name = meta.get("KPlugin", {}).get("Name") or name
+            except Exception:
+                pass
+            lay = p / "contents/layouts/org.kde.plasma.desktop-layout.js"
+            prev = p / "contents/previews/preview.png"
+            out[p.name] = {"name": name, "path": str(p), "has_layout": lay.exists(),
+                           "preview": str(prev) if prev.exists() else None}
+    return out
+
+def global_theme_defaults(theme_id):
+    """Parts a global theme sets (only ones installed here), mapped to preset fields."""
+    info = global_themes().get(theme_id or "")
+    if not info:
+        return {}
+    f = Path(info["path"]) / "contents/defaults"
+    if not f.exists():
+        return {}
+    g = parse_ini(f.read_text(errors="ignore"))
+    val = lambda *k: g.get(tuple(k[:-1]), {}).get(k[-1])
+    out = {}
+    cs = val("kdeglobals", "General", "ColorScheme")
+    if cs and cs in color_schemes():
+        out["colorscheme"] = cs
+    ic = val("kdeglobals", "Icons", "Theme")
+    if ic and ic in icon_themes():
+        out["icons"] = ic
+    cu = val("kcminputrc", "Mouse", "cursorTheme")
+    if cu and cu in cursor_themes():
+        out["cursor"] = cu
+    ps = val("plasmarc", "Theme", "name")
+    if ps and ps in plasma_styles():
+        out["plasma_style"] = ps
+    lib, th = val("kwinrc", "org.kde.kdecoration2", "library"), val("kwinrc", "org.kde.kdecoration2", "theme")
+    if lib:
+        out["decoration"] = [lib, th or ""]
+    return out
+
+def parse_lnf_layout(theme_id, screen_list=None):
+    """Rough reading of a global theme's layout script, enough to draw its panels in the preview."""
+    info = global_themes().get(theme_id or "")
+    if not info or not info["has_layout"]:
+        return None
+    js = (Path(info["path"]) / "contents/layouts/org.kde.plasma.desktop-layout.js").read_text(errors="ignore")
+    # loadTemplate("x") pulls in a shared layout (Breeze uses the default bottom panel this way)
+    for name in re.findall(r"loadTemplate\(\s*[\"']([^\"']+)", js):
+        for d in _dirs("/usr/share/plasma/layout-templates", "~/.local/share/plasma/layout-templates"):
+            t = d / name / "contents/layout.js"
+            if t.exists():
+                js = t.read_text(errors="ignore") + "\n" + js
+                break
+    js = re.sub(r"//[^\n]*", "", js)   # ignore commented-out widgets
+    panels, order = {}, []
+    for m in re.finditer(r"(?:var|let|const)?\s*(\w+)\s*=\s*new\s+Panel\b", js):
+        panels[m.group(1)] = {"id": m.group(1), "screen": 0, "location": "bottom", "thickness": 44, "floating": False,
+                              "fit": False, "widgets": []}
+        order.append(m.group(1))
+    for m in re.finditer(r"(\w+)\.(location|height|lengthMode|floating)\s*=\s*([^;\n]+)", js):
+        p = panels.get(m.group(1))
+        if not p:
+            continue
+        key, v = m.group(2), m.group(3).strip().strip("\"'")
+        if key == "location":
+            p["location"] = v
+        elif key == "height":
+            num = re.match(r"^\d+$", v)
+            p["thickness"] = int(v) if num else 36
+        elif key == "lengthMode":
+            p["fit"] = v == "fit"
+        elif key == "floating":
+            p["floating"] = v in ("true", "1")
+    for p in panels.values():   # the default panel is floating unless the script says otherwise
+        p["floating"] = p["floating"] or "floating" not in js
+    for m in re.finditer(r"(\w+)\.addWidget\(\s*[\"']([^\"']+)[\"']", js):
+        p = panels.get(m.group(1))
+        if p:
+            p["widgets"].append({"plugin": m.group(2), "name": nice_name(m.group(2))})
+    if not panels:
+        return None
+    return {"panels": [panels[k] for k in order], "desktops": [], "from_global_theme": True}
+
 def monospace_fonts():
     try:
         import gi
@@ -352,7 +447,7 @@ NICE = {
     "org.kde.plasma.systemmonitor.memory": "Memory monitor", "org.kde.plasma.weather": "Weather",
     "org.kde.plasma.mediacontroller": "Media player", "luisbocanegra.audio.visualizer": "Audio visualizer",
     "Solid.Square.Music": "Music widget", "org.kde.plasma.notes": "Notes", "org.kde.plasma.analogclock": "Analog clock",
-    "org.kde.plasma.folder": "Desktop", "org.kde.plasma.windowlist": "Window list", "org.kde.plasma.trash": "Trash",
+    "org.kde.plasma.folder": "Desktop", "org.kde.plasma.appmenu": "Global menu", "org.kde.plasma.kimpanel": "Input method", "org.kde.plasma.windowlist": "Window list", "org.kde.plasma.trash": "Trash",
 }
 
 def nice_name(plugin):
@@ -419,10 +514,11 @@ def default_preset(name="New preset"):
         "version": 1, "name": name, "description": "", "created": datetime.now().isoformat(timespec="seconds"),
         "desktop": {"wallpaper": {"all": "night", "screens": {}}, "lockscreen": "night",
                     "colorscheme": "BreezeDark", "accent": pal["accent"], "icons": None, "plasma_style": "default",
-                    "cursor": None, "decoration": ["org.kde.breeze", "Breeze"]},
+                    "cursor": None, "decoration": ["org.kde.breeze", "Breeze"],
+                    "global_theme": None, "global_layout": False},
         "terminal": {"mode": "generated", "colors": pal, "font": "Fira Code", "size": 12.5, "opacity": 0.92,
                      "blur": 24, "padding": 14, "cursor_trail": True, "tabs": "powerline",
-                     "titlebar": False, "rounded": True, "radius": 12},
+                     "titlebar": False, "rounded": True, "radius": 12, "border": 0, "border_color": None},
         "shell": {"mode": "generated", "zsh": True, "prompt": "informative", "show_user": True, "os_icon": True},
         "layout": {"captured": False, "kwin": False},
     }
@@ -443,6 +539,11 @@ class Preset:
         tmp.replace(self.path / "preset.json")
 
     def layout_summary(self, screen_list=None):
+        d = self.data.get("desktop", {})
+        if d.get("global_theme") and d.get("global_layout"):
+            lay = parse_lnf_layout(d["global_theme"], screen_list)
+            if lay:
+                return lay
         a = self.path / "layout" / APPLETSRC.name
         if not a.exists():
             return None
@@ -597,6 +698,7 @@ def kitty_conf(t, use_zsh):
         "disable_ligatures           cursor",
         f"window_padding_width        {t['padding']}",
         f"hide_window_decorations     {'no' if t.get('titlebar') else 'yes'}",
+        *kitty_border_lines(t),
         f"background_opacity          {t['opacity']}",
         f"background_blur             {t['blur']}",
         "confirm_os_window_close     0",
@@ -620,7 +722,7 @@ def kitty_conf(t, use_zsh):
         f"selection_background        {c.get('selection_background', c['color8'])}",
         "selection_foreground        none",
         f"url_color                   {acc}",
-        f"active_border_color         {acc}",
+        f"active_border_color         {t.get('border_color') or acc}",
         f"inactive_border_color       {c['color8']}",
         f"active_tab_background       {acc}",
         f"active_tab_foreground       {c['background']}",
@@ -790,6 +892,23 @@ def apply_wallpapers(d, log):
         kwrite("kscreenlockerrc", grp, "PreviewImage", "file://" + lock)
         log("Lock screen image set")
 
+def apply_global_theme(d, parts, log):
+    gt = d.get("global_theme")
+    if not gt:
+        return False
+    if gt not in global_themes():
+        log(f"Global theme {gt} is not installed, skipped")
+        return False
+    with_layout = bool(d.get("global_layout")) and "layout" in parts
+    cmd = ["plasma-apply-lookandfeel", "-a", gt] + (["--resetLayout"] if with_layout else [])
+    r = run(cmd, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:200] or "plasma-apply-lookandfeel failed")
+    if with_layout:
+        _wait_for_plasma()
+    log(f"Global theme: {global_themes()[gt]['name']}" + (" with its panel layout" if with_layout else ""))
+    return with_layout
+
 def apply_theme(d, log):
     cur = current_theme_state()
     if d.get("plasma_style") and d["plasma_style"] != cur["plasma_style"]:
@@ -832,6 +951,20 @@ CORNERS_ID = "kwin4_effect_shapecorners"
 CORNERS_URL = "https://github.com/matinlotfali/KDE-Rounded-Corners"
 COPR_REPO = ("https://copr.fedorainfracloud.org/coprs/matinlotfali/KDE-Rounded-Corners/repo/"
              "fedora-$(rpm -E %fedora)/matinlotfali-KDE-Rounded-Corners-fedora-$(rpm -E %fedora).repo")
+
+def border_engine(t):
+    """'effect' = outline drawn by the Rounded Corners effect (rounded, all windows),
+    'kitty' = kitty draws it (square, kitty only), None = no border."""
+    if int(t.get("border", 0) or 0) <= 0:
+        return None
+    return "effect" if (t.get("rounded") and corners_installed()) else "kitty"
+
+def kitty_border_lines(t):
+    c = t["colors"]
+    if border_engine(t) != "kitty":
+        return []
+    return ["draw_window_borders_for_single_window yes",
+            f"window_border_width         {int(t['border'])}px"]
 
 def corners_installed():
     dirs = ["/usr/lib/qt6/plugins", "/usr/lib64/qt6/plugins", "/usr/lib/x86_64-linux-gnu/qt6/plugins",
@@ -881,12 +1014,29 @@ def apply_corners(t, log):
         return
     kwrite("kwinrc", ["Plugins"], CORNERS_ID + "Enabled", "true" if want else "false")
     if want:
-        kwrite("kwinrc", ["Round-Corners"], "Size", radius)
-        kwrite("kwinrc", ["Round-Corners"], "InactiveCornerRadius", radius)
+        G = ["Round-Corners"]
+        kwrite("kwinrc", G, "Size", radius)
+        kwrite("kwinrc", G, "InactiveCornerRadius", radius)
+        width = int(t.get("border", 0) or 0)
+        col = t.get("border_color") or t["colors"].get("accent", t["colors"]["color4"])
+        r_, g_, b_ = (int(col.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+        ina = t["colors"]["color8"].lstrip("#")
+        kwrite("kwinrc", G, "OutlineThickness", width)
+        kwrite("kwinrc", G, "InactiveOutlineThickness", min(width, 1) if width else 0)
+        kwrite("kwinrc", G, "OutlineColor", f"{r_},{g_},{b_}")
+        kwrite("kwinrc", G, "InactiveOutlineColor", ",".join(str(int(ina[i:i + 2], 16)) for i in (0, 2, 4)))
+        kwrite("kwinrc", G, "ActiveOutlineUseCustom", "true")
+        kwrite("kwinrc", G, "ActiveOutlineUsePalette", "false")
+        kwrite("kwinrc", G, "InactiveOutlineUseCustom", "true")
+        kwrite("kwinrc", G, "InactiveOutlineUsePalette", "false")
+        kwrite("kwinrc", G, "ActiveOutlineAlpha", 255 if width else 0)
+        kwrite("kwinrc", G, "SecondOutlineThickness", 0)
+        kwrite("kwinrc", G, "InactiveSecondOutlineThickness", 0)
     run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects." + ("loadEffect" if want else "unloadEffect"), CORNERS_ID])
     if want:
         run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", CORNERS_ID])
-    log(f"Rounded corners: {radius}px" if want else "Rounded corners: off")
+    log((f"Rounded corners: {radius}px" + (f", {t.get('border')}px border" if t.get("border") else "")) if want
+        else "Rounded corners: off")
 
 def apply_terminal(preset, log):
     t, sh = preset.data["terminal"], preset.data["shell"]
@@ -948,6 +1098,14 @@ def apply(preset, parts=None, log=print, restore_point=True):
         log("Saving a restore point first…")
         make_restore_point(f"Before applying {preset.name}")
     errors = []
+    d = preset.data["desktop"]
+    if d.get("global_theme") and parts & {"theme", "layout"}:
+        try:   # first: it can reset panels and wallpapers, the preset's own settings follow
+            if apply_global_theme(d, parts, log):
+                parts.discard("layout")     # the theme's layout replaced the panels
+        except Exception as e:
+            errors.append(f"Global theme: {e}")
+            log(f"Problem with the global theme: {e}")
     steps = [("layout", lambda: apply_layout(preset, log)),  # first: it replaces wallpaper config too
              ("wallpaper", lambda: apply_wallpapers(preset.data["desktop"], log)),
              ("theme", lambda: apply_theme(preset.data["desktop"], log)),

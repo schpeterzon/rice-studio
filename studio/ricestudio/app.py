@@ -400,8 +400,14 @@ class Editor(Adw.NavigationPage):
 
     # ------------------------------------------------------------------ look page
     def _build_look(self):
-        page = self._page("look", "Look", "applications-graphics-symbolic")
+        self.look_page = self._page("look", "Look", "applications-graphics-symbolic")
+        self._fill_look()
+
+    def _fill_look(self):
+        page = self.look_page
+        self._clear(page)
         d = self.work.data["desktop"]
+        self._add(page, self._global_theme_group(d))
         g = Adw.PreferencesGroup(title="Colours", description="The colour scheme paints windows and panels; the accent is used for highlights.")
         schemes = core.color_schemes()
         items = sorted(((k, v["name"]) for k, v in schemes.items()), key=lambda x: x[1].lower())
@@ -420,7 +426,7 @@ class Editor(Adw.NavigationPage):
             d["accent"] = rgba_hex(self.acc_btn.get_rgba()) if sw.get_active() else None
             self.changed()
         acc_sw.connect("notify::active", on_acc)
-        page.add(g)
+        self._add(page, g)
 
         g2 = Adw.PreferencesGroup(title="Style", description="“Keep current” leaves that part exactly as it is on your desktop.")
         keep = [(None, "Keep current")]
@@ -440,7 +446,50 @@ class Editor(Adw.NavigationPage):
             dec_items.append((tuple(cur), cur[1].replace("__aurorae__svg__", "")))
         self._combo(g2, "Window borders", dec_items, tuple(cur) if cur else None,
                     lambda v: (d.__setitem__("decoration", list(v) if v else None), self.changed()))
-        page.add(g2)
+        self._add(page, g2)
+
+    def _global_theme_group(self, d):
+        themes = core.global_themes()
+        g = Adw.PreferencesGroup(title="Global theme",
+                                 description="A complete theme from System Settings: colours, icons, cursor, window borders and, "
+                                             "for some themes, a panel layout (WhiteSur: top bar with a global menu and a dock).")
+        items = [(None, "None: pick the parts below")] + sorted(((k, v["name"]) for k, v in themes.items()), key=lambda x: x[1].lower())
+        lay = Adw.SwitchRow(title="Use its panel layout", active=bool(d.get("global_layout")))
+
+        def describe():
+            gt = d.get("global_theme")
+            info = themes.get(gt or "")
+            has = bool(info and info["has_layout"])
+            lay.set_sensitive(has)
+            if not gt:
+                lay.set_subtitle("Choose a global theme first")
+            elif not has:
+                lay.set_subtitle("This theme has no panel layout")
+            else:
+                summ = core.parse_lnf_layout(gt) or {"panels": []}
+                parts = []
+                for p in summ["panels"]:
+                    kind = "dock" if p.get("fit") else "bar"
+                    names = [w["name"] for w in p["widgets"] if w["name"] != "Spacer"]
+                    parts.append(f"{p['location']} {kind}: " + ", ".join(names))
+                lay.set_subtitle(GLib.markup_escape_text(
+                    "Replaces your panels and desktop widgets. " + " · ".join(parts)))
+
+        def on_theme(v):
+            d["global_theme"] = v
+            if v:   # take over the parts the theme sets, so the preview and the rows below match it
+                d.update(core.global_theme_defaults(v))
+            else:
+                d["global_layout"] = False
+            self.changed(layout=True)
+            GLib.idle_add(lambda: (self._fill_look(), hasattr(self, "layout_page") and self._fill_layout(), False)[2])
+
+        self._combo(g, "Theme", items, d.get("global_theme"), on_theme)
+        lay.connect("notify::active", lambda r, _: (d.__setitem__("global_layout", r.get_active()), self.changed(layout=True),
+                                                    hasattr(self, "layout_page") and self._fill_layout()))
+        g.add(lay)
+        describe()
+        return g
 
     # ------------------------------------------------------------------ terminal page
     def _build_terminal(self):
@@ -546,6 +595,49 @@ class Editor(Adw.NavigationPage):
         rad.set_subtitle("In pixels. Applies to every window, not just kitty")
         rad.set_value(t.get("radius", 12))
         g.add(rad)
+        bw = Adw.SpinRow.new_with_range(0, 8, 1)
+        bw.set_title("Border")
+        bw.set_value(int(t.get("border", 0) or 0))
+        g.add(bw)
+        bc_row = Adw.ActionRow(title="Border colour")
+        bc_btn = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER)
+        bc_btn.set_rgba(rgba(t.get("border_color") or t["colors"].get("accent", t["colors"]["color4"])))
+        bc_reset = Gtk.Button(label="Use accent", valign=Gtk.Align.CENTER)
+        bc_reset.add_css_class("flat")
+        bc_row.add_suffix(bc_reset)
+        bc_row.add_suffix(bc_btn)
+        g.add(bc_row)
+
+        def border_refresh():
+            width = int(bw.get_value())
+            bc_row.set_sensitive(width > 0)
+            bc_reset.set_visible(bool(t.get("border_color")))
+            eng = core.border_engine(t)
+            if eng is None:
+                bw.set_subtitle("Width in pixels. 0 = no border")
+            elif eng == "effect":
+                bw.set_subtitle("Drawn by the Rounded Corners effect, follows the curve. Applies to every window")
+            else:
+                bw.set_subtitle("Drawn by kitty around its window, square corners" +
+                                ("" if not t.get("rounded") else ". Install the Rounded Corners effect for a rounded border"))
+
+        def on_bc(b, _):
+            new = rgba_hex(b.get_rgba())
+            if t.get("border_color") is None and new == t["colors"].get("accent", t["colors"]["color4"]):
+                return   # set by "Use accent", not by the user
+            t["border_color"] = new
+            border_refresh()
+            self.changed()
+
+        def on_reset(*_):
+            t["border_color"] = None
+            bc_btn.set_rgba(rgba(t["colors"].get("accent", t["colors"]["color4"])))
+            border_refresh()
+            self.changed()
+        bw.connect("notify::value", lambda r, _: (t.__setitem__("border", int(r.get_value())), border_refresh(), self.changed()))
+        bc_btn.connect("notify::rgba", on_bc)
+        bc_reset.connect("clicked", on_reset)
+        border_refresh()
 
         def refresh():
             on, bar = rnd.get_active(), tb.get_active()
@@ -559,7 +651,7 @@ class Editor(Adw.NavigationPage):
             else:
                 rnd.set_subtitle("Square corners")
         tb.connect("notify::active", lambda r, _: (t.__setitem__("titlebar", r.get_active()), refresh(), self.changed()))
-        rnd.connect("notify::active", lambda r, _: (t.__setitem__("rounded", r.get_active()), refresh(), self.changed()))
+        rnd.connect("notify::active", lambda r, _: (t.__setitem__("rounded", r.get_active()), refresh(), border_refresh(), self.changed()))
         rad.connect("notify::value", lambda r, _: (t.__setitem__("radius", int(r.get_value())), self.changed()))
         refresh()
 
@@ -655,6 +747,26 @@ class Editor(Adw.NavigationPage):
         page = self.layout_page
         self._clear(page)
         lay = self.work.data.setdefault("layout", {"captured": False})
+        dsk = self.work.data["desktop"]
+        if dsk.get("global_theme") and dsk.get("global_layout"):
+            name = core.global_themes().get(dsk["global_theme"], {}).get("name", dsk["global_theme"])
+            summ = core.parse_lnf_layout(dsk["global_theme"]) or {"panels": []}
+            g = Adw.PreferencesGroup(title=f"Panels from {name}",
+                                     description="This preset uses the global theme's panel layout (Look tab). Applying it replaces "
+                                                 "your panels and desktop widgets; a restore point is saved first. Afterwards you can "
+                                                 "tweak the panels in Plasma and save them here with “Save my current panels”.")
+            for p in summ["panels"]:
+                names = [w["name"] for w in p["widgets"] if w["name"] != "Spacer"]
+                kind = "Dock" if p.get("fit") else "Bar"
+                r = Adw.ActionRow(title=f"{kind} at the {p['location']}", subtitle=GLib.markup_escape_text(" · ".join(names)))
+                r.add_prefix(Gtk.Image(icon_name="view-dual-symbolic"))
+                g.add(r)
+            b = Gtk.Button(halign=Gtk.Align.START, margin_top=8)
+            b.set_child(Adw.ButtonContent(icon_name="view-refresh-symbolic", label="Save my current panels instead"))
+            b.connect("clicked", lambda *_: self._capture_layout())
+            g.add(b)
+            self._add(page, g)
+            return
         summ = self.work.layout_summary(core.screens()) if lay.get("captured") else None
         if not summ:
             g = Adw.PreferencesGroup()
@@ -720,6 +832,8 @@ class Editor(Adw.NavigationPage):
                 return
             lay = self.work.data.setdefault("layout", {})
             lay.update({"captured": True, "captured_at": datetime.now().isoformat(timespec="seconds")})
+            self.work.data["desktop"]["global_layout"] = False   # the saved panels win from now on
+            self._fill_look()
             self.work.data["screens"] = core.screens()
             self.changed(layout=True)
             self._fill_layout()
