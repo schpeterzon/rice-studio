@@ -529,6 +529,76 @@ class Editor(Adw.NavigationPage):
         self._combo(g3, "Tab style", [("powerline", "Rounded"), ("slant", "Slanted"), ("fade", "Fade"), ("separator", "Simple"), ("hidden", "Hidden")],
                     t.get("tabs", "powerline"), lambda v: (t.__setitem__("tabs", v), self.changed()))
         self._add(page, g3)
+        self._add(page, self._window_shape_group(t))
+
+    def _window_shape_group(self, t):
+        g = Adw.PreferencesGroup(title="Window shape",
+                                 description="kitty can't round its own window. Corners come from KDE: from the window theme when the "
+                                             "title bar is on, or from the Rounded Corners effect, which works with or without it.")
+        effect = core.corners_installed()
+        tb = Adw.SwitchRow(title="Title bar", subtitle="Close, minimize and maximize buttons from your window theme",
+                           active=t.get("titlebar", False))
+        g.add(tb)
+        rnd = Adw.SwitchRow(title="Rounded corners", active=t.get("rounded", False))
+        g.add(rnd)
+        rad = Adw.SpinRow.new_with_range(0, 40, 1)
+        rad.set_title("Corner radius")
+        rad.set_subtitle("In pixels. Applies to every window, not just kitty")
+        rad.set_value(t.get("radius", 12))
+        g.add(rad)
+
+        def refresh():
+            on, bar = rnd.get_active(), tb.get_active()
+            rad.set_sensitive(on and effect)
+            if effect:
+                rnd.set_subtitle("Uses the KWin Rounded Corners effect")
+            elif on and bar:
+                rnd.set_subtitle("Your window theme rounds the title bar corners. Install the effect below for all four corners and a custom radius")
+            elif on:
+                rnd.set_subtitle("Without a title bar this needs the Rounded Corners effect, see below")
+            else:
+                rnd.set_subtitle("Square corners")
+        tb.connect("notify::active", lambda r, _: (t.__setitem__("titlebar", r.get_active()), refresh(), self.changed()))
+        rnd.connect("notify::active", lambda r, _: (t.__setitem__("rounded", r.get_active()), refresh(), self.changed()))
+        rad.connect("notify::value", lambda r, _: (t.__setitem__("radius", int(r.get_value())), self.changed()))
+        refresh()
+
+        if not effect:
+            cmd = core.corners_install_cmd()
+            row = Adw.ActionRow(title="Rounded Corners effect is not installed")
+            row.add_prefix(Gtk.Image(icon_name="dialog-information-symbolic"))
+            if cmd:
+                after = "Reboot afterwards." if core.package_manager() == "ostree" else "Log out and back in afterwards."
+                row.set_subtitle(GLib.markup_escape_text(f"{after}\n{cmd}"))
+                row.set_subtitle_selectable(True)
+                copy = icon_button("edit-copy-symbolic", "Copy command",
+                                   lambda: (self.get_clipboard().set(cmd), self.win.toast("Command copied")))
+                run_b = Gtk.Button(label="Install…", valign=Gtk.Align.CENTER,
+                                   tooltip_text="Opens a terminal that runs the command (asks for your password)")
+                run_b.connect("clicked", lambda *_: self._run_in_terminal(cmd))
+                row.add_suffix(copy)
+                row.add_suffix(run_b)
+            else:
+                row.set_subtitle("Not packaged for this system yet. Install it from the project page.")
+                row.add_suffix(Gtk.LinkButton(uri=core.CORNERS_URL, label="Project page", valign=Gtk.Align.CENTER))
+            g.add(row)
+            if core.package_manager() == "ostree":
+                warn = Adw.ActionRow(title="Note for image-based systems",
+                                     subtitle="The effect is built for one KWin version. If an update ships a newer KWin before the "
+                                              "effect is rebuilt, the update stops until it catches up. "
+                                              "Undo with: rpm-ostree uninstall kwin-effect-roundcorners")
+                warn.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+                g.add(warn)
+        return g
+
+    def _run_in_terminal(self, cmd):
+        script = f"{cmd}; echo; read -p 'Press Enter to close' _"
+        for term in (["kitty", "sh", "-c", script], ["konsole", "-e", "sh", "-c", script]):
+            if shutil.which(term[0]):
+                subprocess.Popen(term, start_new_session=True)
+                self.win.toast("Installer opened in a terminal. Reopen this preset when it's done.")
+                return
+        self.win.toast("No terminal found. Copy the command instead")
 
     def _mark_palette(self):
         base = self.work.data["terminal"]["colors"].get("base")

@@ -38,6 +38,7 @@ A native GTK4 / libadwaita app for KDE Plasma. Every **preset is a whole desktop
 | **Snapshot your desktop** | *Save current desktop* captures exactly what you have now, including your own kitty/zsh files byte-for-byte. |
 | **Restore points & Undo** | Created automatically before every apply. One-click *Undo* toast, star restore points to keep them forever. |
 | **Schedule** | Switch looks at set times (e.g. Day 07:00 → Slate 17:00 → Night 21:00) via a systemd user timer. Never touches panels. |
+| **Title bar and rounded corners** | Turn kitty's title bar (close / minimize / maximize) on or off, and round window corners with any radius, title bar or not. |
 | **Multi-monitor aware** | Ultrawide screens automatically get the 21:9 version of a wallpaper; per-screen overrides are one click. |
 | **CLI too** | `rice-studio apply Night`, `rice-studio snapshot "Gaming"`, `rice-studio restore`. |
 | **Icons, not emoji** | Prompts use Nerd Font icons (your distro logo: CachyOS/Arch, Fedora/Bazzite…, folder, git branch) with no emoji anywhere. |
@@ -127,6 +128,7 @@ On first launch Rice Studio saves your current desktop as **“My desktop (origi
 |---|---|
 | `./setup.sh` | the app and what it needs (GTK 4, libadwaita, Qt `qdbus`, kitty, Fira Code, Nerd Font symbols) |
 | `./setup.sh --shell` | also zsh + autosuggestions, syntax highlighting, history search, starship, zoxide, atuin, fzf, eza, bat, fastfetch |
+| `./setup.sh --corners` | also the [KWin Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) effect, so windows are rounded even without a title bar |
 | `./setup.sh --yes` | don't ask before installing packages |
 | `./setup.sh --uninstall` | remove the app (presets and restore points are kept) |
 
@@ -179,6 +181,17 @@ bin/rice-try night      # day | night | neutral-moss | neutral-slate
 ```
 
 This opens one kitty window with the full kitty + zsh + starship setup, running from a temp folder that is deleted when you close it.
+
+---
+
+### Rounded corners and the title bar
+
+kitty can't round its own window; KDE draws the corners:
+
+- **Title bar on**: the window theme (Breeze, WhiteSur…) draws the title bar and rounds its corners.
+- **Any radius, title bar or not**: the KWin **Rounded Corners** effect. It rounds every window, not just kitty. Install it with `./setup.sh --corners`, or use the **Install…** button in *Customize → Terminal → Window shape*.
+  - CachyOS: `sudo pacman -S kwin-effect-rounded-corners` · Arch: AUR `kwin-effect-rounded-corners-git`
+  - Fedora: COPR `matinlotfali/KDE-Rounded-Corners` · Bazzite: layered with `rpm-ostree` from the same COPR (reboot needed; it is built per KWin version, so a KWin update can be held back until the effect catches up)
 
 ---
 

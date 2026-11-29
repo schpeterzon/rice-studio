@@ -421,7 +421,8 @@ def default_preset(name="New preset"):
                     "colorscheme": "BreezeDark", "accent": pal["accent"], "icons": None, "plasma_style": "default",
                     "cursor": None, "decoration": ["org.kde.breeze", "Breeze"]},
         "terminal": {"mode": "generated", "colors": pal, "font": "Fira Code", "size": 12.5, "opacity": 0.92,
-                     "blur": 24, "padding": 14, "cursor_trail": True, "tabs": "powerline"},
+                     "blur": 24, "padding": 14, "cursor_trail": True, "tabs": "powerline",
+                     "titlebar": False, "rounded": True, "radius": 12},
         "shell": {"mode": "generated", "zsh": True, "prompt": "informative", "show_user": True, "os_icon": True},
         "layout": {"captured": False, "kwin": False},
     }
@@ -557,6 +558,10 @@ def capture_current(name, dest_root=PRESETS, description=""):
     lock = current_lockscreen()
     data["desktop"]["lockscreen"] = "file:" + lock if lock else None
     data["terminal"]["mode"] = "raw"
+    if corners_installed():
+        data["terminal"]["rounded"], data["terminal"]["radius"] = corners_state()
+    else:
+        data["terminal"].pop("rounded", None)
     data["shell"]["mode"] = "raw"
     data["layout"] = {"captured": True, "kwin": True, "captured_at": datetime.now().isoformat(timespec="seconds")}
     data["screens"] = screens()
@@ -591,7 +596,7 @@ def kitty_conf(t, use_zsh):
         "modify_font                 cell_height 112%",
         "disable_ligatures           cursor",
         f"window_padding_width        {t['padding']}",
-        "hide_window_decorations     yes",
+        f"hide_window_decorations     {'no' if t.get('titlebar') else 'yes'}",
         f"background_opacity          {t['opacity']}",
         f"background_blur             {t['blur']}",
         "confirm_os_window_close     0",
@@ -819,6 +824,70 @@ def apply_theme(d, log):
 def _reload_kitty():
     run(["pkill", "-USR1", "-x", "kitty"])
 
+# ---------------------------------------------------------------- rounded corners (KWin effect)
+# kitty cannot round its own window. Corners come from the window decoration (only with a title bar)
+# or from the KWin "Rounded Corners" effect (github.com/matinlotfali/KDE-Rounded-Corners), which rounds
+# every window, with or without a title bar.
+CORNERS_ID = "kwin4_effect_shapecorners"
+CORNERS_URL = "https://github.com/matinlotfali/KDE-Rounded-Corners"
+COPR_REPO = ("https://copr.fedorainfracloud.org/coprs/matinlotfali/KDE-Rounded-Corners/repo/"
+             "fedora-$(rpm -E %fedora)/matinlotfali-KDE-Rounded-Corners-fedora-$(rpm -E %fedora).repo")
+
+def corners_installed():
+    dirs = ["/usr/lib/qt6/plugins", "/usr/lib64/qt6/plugins", "/usr/lib/x86_64-linux-gnu/qt6/plugins",
+            str(HOME / ".local/lib/qt6/plugins"), str(HOME / ".local/lib64/qt6/plugins")]
+    return any(Path(d, "kwin/effects/plugins", CORNERS_ID + ".so").exists() for d in dirs)
+
+def corners_state():
+    on = kread("kwinrc", ["Plugins"], CORNERS_ID + "Enabled", "false") == "true"
+    try:
+        radius = int(float(kread("kwinrc", ["Round-Corners"], "Size", "10")))
+    except ValueError:
+        radius = 10
+    return on, radius
+
+def package_manager():
+    if Path("/run/ostree-booted").exists():
+        return "ostree"
+    for pm in ("pacman", "dnf", "zypper", "apt-get"):
+        if shutil.which(pm):
+            return pm
+    return None
+
+def corners_install_cmd():
+    """Shell command that installs the effect on this system, or None (then point to CORNERS_URL)."""
+    pm = package_manager()
+    if pm == "pacman":
+        if run(["pacman", "-Si", "kwin-effect-rounded-corners"]).returncode == 0:   # CachyOS repo
+            return "sudo pacman -S --needed kwin-effect-rounded-corners"
+        for aur in ("paru", "yay"):
+            if shutil.which(aur):
+                return f"{aur} -S kwin-effect-rounded-corners-git"
+        return None
+    if pm == "dnf":
+        return "sudo dnf copr enable -y matinlotfali/KDE-Rounded-Corners && sudo dnf install -y kwin-effect-roundcorners"
+    if pm == "ostree":
+        return (f"sudo curl -fsSLo /etc/yum.repos.d/kde-rounded-corners.repo \"{COPR_REPO}\" && "
+                "sudo rpm-ostree install kwin-effect-roundcorners && echo 'Done. Reboot to finish.'")
+    return None
+
+def apply_corners(t, log):
+    if "rounded" not in t:          # presets made before this option existed: leave KWin alone
+        return
+    want, radius = bool(t["rounded"]), int(t.get("radius", 12))
+    if not corners_installed():
+        if want:
+            log("Rounded corners need the KWin Rounded Corners effect (not installed); see the Terminal tab")
+        return
+    kwrite("kwinrc", ["Plugins"], CORNERS_ID + "Enabled", "true" if want else "false")
+    if want:
+        kwrite("kwinrc", ["Round-Corners"], "Size", radius)
+        kwrite("kwinrc", ["Round-Corners"], "InactiveCornerRadius", radius)
+    run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects." + ("loadEffect" if want else "unloadEffect"), CORNERS_ID])
+    if want:
+        run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", CORNERS_ID])
+    log(f"Rounded corners: {radius}px" if want else "Rounded corners: off")
+
 def apply_terminal(preset, log):
     t, sh = preset.data["terminal"], preset.data["shell"]
     kdir = CFG / "kitty"
@@ -841,7 +910,9 @@ def apply_terminal(preset, log):
         if conf.is_symlink():
             conf.unlink()
         conf.write_text(kitty_conf(t, sh.get("zsh") and sh.get("mode") != "raw"))
-        log(f"kitty: {t['colors'].get('name', 'custom')} · {t['font']} {t['size']}")
+        log(f"kitty: {t['colors'].get('name', 'custom')} · {t['font']} {t['size']}"
+            + (" · title bar" if t.get("titlebar") else ""))
+    apply_corners(t, log)
     _reload_kitty()
 
 def apply_shell(preset, log):

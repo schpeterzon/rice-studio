@@ -298,7 +298,10 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
     op = T.get("opacity", 0.92) if T.get("mode") != "raw" else 0.95
     pad = T.get("padding", 14) * scale
     fs = 15 * scale * (T.get("size", 12.5) / 12.5)
-    r = 10 * scale
+    raw = T.get("mode") == "raw"
+    r = (T.get("radius", 12) if T.get("rounded", True) else 1.5) * scale if not raw else 8 * scale
+    bar = T.get("titlebar") and not raw
+    y0 = y
     cr.save()
     rrect(cr, x + 4 * scale, y + 7 * scale, w, h, r)
     cr.set_source_rgba(0, 0, 0, 0.35)
@@ -309,6 +312,33 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
     cr.paint()
     acc = t.get("accent", t["color4"])
     top = y
+    if bar:  # window title bar drawn by KDE (close / maximize / minimize)
+        hb = fs * 2.0
+        cr.set_source_rgba(*hex2rgb(t["color0"]))
+        cr.rectangle(x, y, w, hb)
+        cr.fill()
+        text(cr, "kitty", x + w / 2, y + hb * 0.24, fs * 0.85, t["foreground"], bold=True, align="center")
+        cr.set_line_width(max(1, 1.4 * scale))
+        bs = hb * 0.32
+        for i, kind in enumerate(("close", "max", "min")):
+            cx = x + w - hb * (0.6 + i * 0.95)
+            cy = y + hb / 2
+            if kind == "close":
+                cr.arc(cx, cy, hb * 0.33, 0, 2 * math.pi)
+                cr.set_source_rgba(*hex2rgb(t["color1"], 0.9))
+                cr.fill()
+                cr.set_source_rgba(*hex2rgb(t["background"]))
+                cr.move_to(cx - bs / 2.4, cy - bs / 2.4); cr.line_to(cx + bs / 2.4, cy + bs / 2.4)
+                cr.move_to(cx + bs / 2.4, cy - bs / 2.4); cr.line_to(cx - bs / 2.4, cy + bs / 2.4)
+            elif kind == "max":
+                cr.set_source_rgba(*hex2rgb(t["foreground"], 0.8))
+                cr.rectangle(cx - bs / 2, cy - bs / 2, bs, bs)
+            else:
+                cr.set_source_rgba(*hex2rgb(t["foreground"], 0.8))
+                cr.move_to(cx - bs / 2, cy + bs / 3); cr.line_to(cx + bs / 2, cy + bs / 3)
+            cr.stroke()
+        y += hb
+        top = y
     if chrome:
         tb = fs * 1.7
         cr.set_source_rgba(*hex2rgb(t["color0"], min(1, op + 0.05)))
@@ -367,7 +397,7 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
     cr.fill()
     cr.restore()
     # border
-    rrect(cr, x + 0.5, y + 0.5, w - 1, h - 1, r)
+    rrect(cr, x + 0.5, y0 + 0.5, w - 1, h - 1, r)
     cr.set_source_rgba(*hex2rgb(acc, 0.45))
     cr.set_line_width(max(0.8, scale * 1.2))
     cr.stroke()
