@@ -291,6 +291,55 @@ def _prompt_segments(preset):
         return [head, [(char, acc, True)]], [head, [(char, acc, True)]]
     return [head + [(char, acc, True)]], [head + [(char, acc, True)]]
 
+def _draw_tabs(cr, x, y, w, tb, pad, fs, font, t, acc, style):
+    """kitty's tab bar in the chosen tab_bar_style (powerline round, slant, fade, separator)."""
+    cr.set_source_rgba(*hex2rgb(t["background"]))
+    cr.rectangle(x, y, w, tb)
+    cr.fill()
+    tabs = [("1: zsh", True), ("2: btop", False), ("3: nvim", False)]
+    fsz = fs * 0.8
+    tx = x + pad * 0.5
+    ty, th = y + tb * 0.12, tb * 0.76
+    for i, (label, active) in enumerate(tabs):
+        tw = len(label) * fsz * 0.62 + fs * 1.6
+        bg = acc if active else t["color0"]
+        fg = t["background"] if active else t["color8"]
+        if style == "powerline":            # round caps on both ends
+            rrect(cr, tx, ty, tw, th, th / 2)
+            cr.set_source_rgba(*hex2rgb(bg))
+            cr.fill()
+            gap = fs * 0.15
+        elif style == "slant":              # parallelograms leaning right
+            k = th * 0.45
+            cr.move_to(tx + k, ty); cr.line_to(tx + tw + k, ty)
+            cr.line_to(tx + tw, ty + th); cr.line_to(tx, ty + th); cr.close_path()
+            cr.set_source_rgba(*hex2rgb(bg))
+            cr.fill()
+            gap = -k * 0.2
+        elif style == "fade":               # flat tab whose edges fade into the bar
+            g = cairo.LinearGradient(tx, 0, tx + tw, 0)
+            r_, g_, b_, _ = hex2rgb(bg)
+            for stop, a in ((0, 0), (0.18, 1), (0.82, 1), (1, 0)):
+                g.add_color_stop_rgba(stop, r_, g_, b_, a)
+            cr.rectangle(tx, ty, tw, th)
+            cr.set_source(g)
+            cr.fill()
+            gap = 0
+        else:                               # separator: flat blocks split by a thin bar
+            cr.rectangle(tx, ty, tw, th)
+            cr.set_source_rgba(*hex2rgb(bg if active else t["background"]))
+            cr.fill()
+            cr.set_source_rgba(*hex2rgb(t["color8"], 0.8))
+            cr.rectangle(tx + tw + fs * 0.25, ty + th * 0.2, max(1, fs * 0.08), th * 0.6)
+            cr.fill()
+            gap = fs * 0.5
+            if not active:
+                fg = t["foreground"]
+        text(cr, label, tx + tw / 2, ty + th * 0.12, fsz, fg, bold=active, family=font, align="center", maxw=tw)
+        tx += tw + gap
+        if tx > x + w - fs * 6:
+            break
+
 def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
     T = preset.data["terminal"]
     t = T["colors"]
@@ -339,19 +388,11 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
             cr.stroke()
         y += hb
         top = y
-    if chrome:
+    style = T.get("tabs", "powerline") if T.get("mode") != "raw" else "powerline"
+    if chrome and style != "hidden":
         tb = fs * 1.7
-        cr.set_source_rgba(*hex2rgb(t["color0"], min(1, op + 0.05)))
-        cr.rectangle(x, y, w, tb)
-        cr.fill()
-        tabw = min(w * 0.3, fs * 10)
-        rrect(cr, x + pad * 0.5, y + tb * 0.15, tabw, tb * 0.7, tb * 0.35)
-        cr.set_source_rgba(*hex2rgb(acc))
-        cr.fill()
-        text(cr, "1: zsh", x + pad * 0.5 + tabw / 2, y + tb * 0.22, fs * 0.8, t["background"], bold=True,
-             family=font, align="center", maxw=tabw - 6)
-        text(cr, "2: btop", x + pad * 0.5 + tabw + fs, y + tb * 0.22, fs * 0.8, t["color8"], family=font, maxw=tabw)
         top = y + tb
+        _draw_tabs(cr, x, y, w, tb, pad, fs, font, t, acc, style)
     lh = fs * 1.45
     cy = top + pad * 0.8
     cx0 = x + pad
