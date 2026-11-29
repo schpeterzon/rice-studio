@@ -13,7 +13,8 @@ Wallpapers · lock screens · colours · icons · panels & widgets · kitty · z
 ![GTK4 + libadwaita](https://img.shields.io/badge/GTK4-libadwaita-4a86cf?logo=gtk&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776ab?logo=python&logoColor=white)
 ![kitty](https://img.shields.io/badge/terminal-kitty-6f42c1)
-![Fedora / Bazzite](https://img.shields.io/badge/tested_on-Bazzite-8c5cff?logo=fedora&logoColor=white)
+![CachyOS](https://img.shields.io/badge/CachyOS-supported-00aa88?logo=archlinux&logoColor=white)
+![Bazzite](https://img.shields.io/badge/Bazzite-supported-8c5cff?logo=fedora&logoColor=white)
 
 [Rice Studio](#rice-studio) · [Looks](#the-four-looks) · [Wallpapers](#wallpapers) · [Terminal & prompt](#terminal--prompt) · [Install](#install) · [Layout](#repository-layout)
 
@@ -39,7 +40,7 @@ A native GTK4 / libadwaita app for KDE Plasma. Every **preset is a whole desktop
 | **Schedule** | Switch looks at set times (e.g. Day 07:00 → Slate 17:00 → Night 21:00) via a systemd user timer. Never touches panels. |
 | **Multi-monitor aware** | Ultrawide screens automatically get the 21:9 version of a wallpaper; per-screen overrides are one click. |
 | **CLI too** | `rice-studio apply Night`, `rice-studio snapshot "Gaming"`, `rice-studio restore`. |
-| **Icons, not emoji** | Prompts use Nerd Font icons (Bazzite/Fedora logo, folder, git branch) with no emoji anywhere. |
+| **Icons, not emoji** | Prompts use Nerd Font icons (your distro logo: CachyOS/Arch, Fedora/Bazzite…, folder, git branch) with no emoji anywhere. |
 
 ### Editor
 
@@ -111,27 +112,53 @@ kitty with blur, transparency, cursor trail and rounded powerline tabs. zsh with
 
 ## Install
 
+Two commands on any supported distro:
+
 ```bash
-git clone https://github.com/schpeterzon/rice-studio.git
-cd rice-studio/studio
-./install.sh        # adds the app, wallpapers and a menu entry; changes no settings
-rice-studio         # or open "Rice Studio" from the app menu
+git clone https://github.com/schpeterzon/rice-studio.git && cd rice-studio
+./setup.sh --shell
 ```
+
+`setup.sh` detects your distro, shows what is missing and asks before installing anything with your package manager. Then it installs Rice Studio into your home folder (no root needed for the app itself) and adds it to the app menu. **It does not change your desktop, terminal or shell settings.** That only happens when you apply a preset, and a restore point is saved first.
 
 On first launch Rice Studio saves your current desktop as **“My desktop (original)”**, so you can always return to it.
 
-**Optional, for the zsh setup** (with [Homebrew](https://brew.sh)):
+| Option | What it does |
+|---|---|
+| `./setup.sh` | the app and what it needs (GTK 4, libadwaita, Qt `qdbus`, kitty, Fira Code, Nerd Font symbols) |
+| `./setup.sh --shell` | also zsh + autosuggestions, syntax highlighting, history search, starship, zoxide, atuin, fzf, eza, bat, fastfetch |
+| `./setup.sh --yes` | don't ask before installing packages |
+| `./setup.sh --uninstall` | remove the app (presets and restore points are kept) |
+
+### Supported systems
+
+| Distro | Packages from | Status |
+|---|---|---|
+| **CachyOS**, Arch, EndeavourOS, Manjaro, Garuda | `pacman` | tested on CachyOS |
+| **Bazzite**, Kinoite, Aurora (image-based) | built into the image + Homebrew for CLI tools | tested on Bazzite |
+| Fedora KDE | `dnf` (starship via its installer) | should work |
+| Kubuntu, KDE neon, Debian | `apt` (libadwaita 1.7+ needed, so Ubuntu 25.04 or newer) | should work |
+| openSUSE Tumbleweed | `zypper` | should work |
+
+Everything is per user: the app goes to `~/.local/share/rice-studio` and `~/.local/bin/rice-studio`. The login shell is never changed; kitty starts zsh, so CachyOS's default fish or Bazzite's bash stay as they are.
+
+<details>
+<summary><b>Manual install (CachyOS / Arch)</b></summary>
 
 ```bash
-brew install zsh zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search starship zoxide atuin fzf eza bat
+sudo pacman -S --needed python-gobject python-cairo gtk4 libadwaita qt6-tools kconfig kitty \
+     ttf-nerd-fonts-symbols-mono ttf-fira-code
+# optional terminal tools
+sudo pacman -S --needed zsh zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search \
+     starship zoxide atuin fzf eza bat fastfetch
+studio/install.sh
 ```
-
-Remove the app with `studio/uninstall.sh` (presets and restore points are kept unless you pass `--all`).
+</details>
 
 ### Requirements
 
-- KDE Plasma 6 (Wayland or X11) with `qdbus-qt6`, `kwriteconfig6`, `plasma-apply-*` (included with Plasma)
-- Python 3 with PyGObject, GTK 4 and libadwaita ≥ 1.7 (preinstalled on Fedora / Bazzite)
+- KDE Plasma 6 (Wayland or X11). Uses `kwriteconfig6`, `plasma-apply-*` and Qt's `qdbus` (`qdbus6` on Arch, `qdbus-qt6` on Fedora)
+- Python 3 with PyGObject, GTK 4 and libadwaita 1.7 or newer
 - kitty and a Nerd Font symbol font (`Symbols Nerd Font Mono`) for prompt icons
 
 ### Command line
@@ -174,7 +201,7 @@ rice-studio/
 ├── studio/                 Rice Studio app (GTK4 / libadwaita, Python)
 │   ├── ricestudio/         core.py (presets, apply, snapshots) · render.py (previews) · app.py (UI)
 │   ├── bin/rice-studio     launcher + CLI
-│   └── install.sh          per-user install, no root needed
+│   └── install.sh          per-user app install (setup.sh calls this)
 ├── wallpapers/             day · night · neutral-moss · neutral-slate · extra · minimal · detailed
 ├── generators/             Python scripts that render every wallpaper
 ├── kitty/                  kitty.conf + four colour themes
@@ -184,7 +211,8 @@ rice-studio/
 ├── bin/                    rice-theme, rice-try, rice-backup, rice-restore (script-only setup)
 ├── systemd/                timer for the script-only day/night switching
 ├── configurator/           standalone HTML demo (open index.html in a browser)
-└── install.sh              script-only install (without the app)
+├── setup.sh                one-step installer for every supported distro
+└── install-scripts-only.sh the older script-only setup (no app)
 ```
 
 ### Regenerate the wallpapers
@@ -206,4 +234,4 @@ python3 generators/themes.py out/themes                       # needs ImageMagic
 - Your login shell is never changed. kitty starts zsh, and bash stays the login shell (safe on immutable distros).
 - Applying a preset with panels restarts the Plasma shell for a second or two.
 
-<div align="center"><sub>Tested with KDE Plasma 6 on Bazzite.</sub></div>
+<div align="center"><sub>Tested with KDE Plasma 6 on Bazzite and CachyOS.</sub></div>

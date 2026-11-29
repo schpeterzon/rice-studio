@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # rice-restore [backup-name]: puts back everything rice-backup saved and switches off the rice timer.
 set -euo pipefail
+QDBUS=$(command -v qdbus-qt6 || command -v qdbus6 || ls /usr/lib/qt6/bin/qdbus 2>/dev/null || echo qdbus)
 ROOT="$HOME/.local/state/rice-backups"
 if [[ ${1:-} == --list ]]; then ls -1 "$ROOT" | grep -v latest; exit 0; fi
 B="$ROOT/${1:-latest}"; [[ -d $B ]] || { echo "No backup at $B (see: rice-restore --list)" >&2; exit 1; }
@@ -30,7 +31,7 @@ for (const d of desktops()) {
   if (s.image) d.writeConfig('Image', s.image);
   if (s.fill !== '') d.writeConfig('FillMode', s.fill);
 }"
-qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$js" >/dev/null
+"$QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$js" >/dev/null
 
 # 5) Running kitty windows go back to their own colours
 for s in $(ss -lx 2>/dev/null | grep -o '@kitty-[0-9]*' | sort -u); do

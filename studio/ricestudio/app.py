@@ -560,7 +560,7 @@ class Editor(Adw.NavigationPage):
         self._combo(g, "Style", [("minimal", "Minimal: folder and git only"), ("lean", "Lean: one line with logo"),
                                  ("informative", "Informative: user, git, language versions"), ("two-line", "Two lines: framed")],
                     sh.get("prompt", "informative"), lambda v: (sh.__setitem__("prompt", v), self.changed()))
-        for key, title, sub in (("show_user", "Show user name", None), ("os_icon", "Show system logo", "Bazzite/Fedora logo icon, no emoji")):
+        for key, title, sub in (("show_user", "Show user name", None), ("os_icon", "Show system logo", "Your distro logo as an icon (CachyOS/Arch, Fedora/Bazzite…), no emoji")):
             r = Adw.SwitchRow(title=title, active=sh.get(key, True))
             if sub:
                 r.set_subtitle(sub)
@@ -568,10 +568,10 @@ class Editor(Adw.NavigationPage):
             g.add(r)
         self._add(page, g)
         g2 = Adw.PreferencesGroup(title="Shell")
-        ok = core.BREW_ZSH.exists()
+        ok = core.find_zsh() is not None
         z = Adw.SwitchRow(title="zsh with suggestions and highlighting", active=sh.get("zsh", True),
                           subtitle="kitty opens zsh; bash stays your login shell" if ok else
-                          "zsh is not installed yet. Run: brew install zsh zsh-autosuggestions zsh-syntax-highlighting")
+                          "zsh is not installed yet. Run: " + core.install_hint("zsh"))
         z.connect("notify::active", lambda r, _: (sh.__setitem__("zsh", r.get_active()), self.changed()))
         g2.add(z)
         self._add(page, g2)

@@ -2,6 +2,7 @@
 # rice-theme day|night|neutral-moss|neutral-slate|auto
 # Sets per-monitor wallpaper, lock screen, Plasma colors + accent, kitty and starship.
 set -euo pipefail
+QDBUS=$(command -v qdbus-qt6 || command -v qdbus6 || ls /usr/lib/qt6/bin/qdbus 2>/dev/null || echo qdbus)
 RICE="${RICE_DIR:-$HOME/.local/share/rice}"
 theme="${1:-auto}"
 if [[ $theme == auto ]]; then
@@ -22,7 +23,7 @@ case $theme in
 esac
 
 # 1) Wallpaper per monitor: ultrawide (aspect > 2) gets the 21:9 file
-qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
+"$QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
 for (const d of desktops()) {
   const g = screenGeometry(d.screen);
   d.wallpaperPlugin = 'org.kde.image';

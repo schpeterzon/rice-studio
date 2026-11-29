@@ -1,8 +1,20 @@
-# ~/.zshrc - rice edition. Needs: brew install zsh zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search
+# ~/.zshrc - rice edition. Works on Arch/CachyOS (pacman), Fedora, Debian/Ubuntu and Bazzite (Homebrew).
+# Plugins: zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search (./setup.sh --shell installs them)
 BREW=/home/linuxbrew/.linuxbrew
 [[ -x $BREW/bin/brew ]] && eval "$($BREW/bin/brew shellenv)"
-export EDITOR=nvim VISUAL=nvim PAGER=less MANPAGER="sh -c 'col -bx | bat -l man -p'"
-export PATH="$HOME/.local/bin:$HOME/.rokit/bin:$HOME/.opencode/bin:$PATH"
+for e in nvim vim nano; do command -v $e >/dev/null && { export EDITOR=$e VISUAL=$e; break; }; done
+export PAGER=less
+command -v bat >/dev/null && export MANPAGER="sh -c 'col -bx | bat -l man -p'"
+for d in $HOME/.local/bin $HOME/.cargo/bin; do [[ -d $d ]] && path=($d $path); done
+
+# Find a plugin wherever the package manager put it (pacman, dnf, apt, Homebrew)
+plugin() {
+  local d
+  for d in /usr/share/zsh/plugins/$1 /usr/share/$1 /usr/share/zsh/site-functions/$1 $BREW/share/$1; do
+    [[ -r $d/$1.zsh ]] && { source $d/$1.zsh; return 0; }
+  done
+  return 1
+}
 
 # History
 HISTFILE=${RICE_HISTFILE:-$HOME/.zsh_history} HISTSIZE=50000 SAVEHIST=50000
@@ -22,12 +34,9 @@ bindkey '^[[1;5C' forward-word
 bindkey '^[[1;5D' backward-word
 bindkey '^H' backward-kill-word
 
-# Plugins (brew)
-for f in zsh-autosuggestions/zsh-autosuggestions.zsh zsh-history-substring-search/zsh-history-substring-search.zsh; do
-  [[ -r $BREW/share/$f ]] && source $BREW/share/$f
-done
-bindkey '^[[A' history-substring-search-up
-bindkey '^[[B' history-substring-search-down
+# Plugins
+plugin zsh-autosuggestions
+plugin zsh-history-substring-search && { bindkey '^[[A' history-substring-search-up; bindkey '^[[B' history-substring-search-down; }
 ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
 
@@ -47,9 +56,14 @@ command -v bat >/dev/null && alias cat='bat --paging=never --style=plain'
 alias g='git' gs='git status -sb' gl='git log --oneline --graph -15'
 alias icat='kitten icat' ssh='kitten ssh'
 alias day='rice-theme day' night='rice-theme night' moss='rice-theme neutral-moss' slate='rice-theme neutral-slate'
-alias up='ujust update'
+if   command -v ujust  >/dev/null; then alias up='ujust update'
+elif command -v paru   >/dev/null; then alias up='paru -Syu'
+elif command -v yay    >/dev/null; then alias up='yay -Syu'
+elif command -v pacman >/dev/null; then alias up='sudo pacman -Syu'
+elif command -v dnf    >/dev/null; then alias up='sudo dnf upgrade'
+elif command -v apt    >/dev/null; then alias up='sudo apt update && sudo apt upgrade'; fi
 
 # Syntax highlighting must load last
-[[ -r $BREW/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && source $BREW/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+plugin zsh-syntax-highlighting
 
 [[ -o login && $SHLVL -le 2 ]] && fastfetch --logo-type small 2>/dev/null

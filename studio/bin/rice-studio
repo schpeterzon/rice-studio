@@ -76,5 +76,13 @@ def cli(argv):
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         sys.exit(cli(sys.argv[1:]))
+    try:
+        import gi
+        gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
+        from gi.repository import Adw
+        if (Adw.get_major_version(), Adw.get_minor_version()) < (1, 7):
+            raise ImportError(f"libadwaita {Adw.get_major_version()}.{Adw.get_minor_version()} is too old (1.7+ needed)")
+    except (ImportError, ValueError) as e:
+        sys.exit(f"Rice Studio needs GTK 4 and libadwaita 1.7+ for Python: {e}\nRun ./setup.sh from the rice-studio folder to install them.")
     from ricestudio import app
     sys.exit(app.main())

@@ -5,11 +5,10 @@
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"; theme="${1:-night}"
 [[ -f $SRC/kitty/themes/$theme.conf ]] || { echo "Unknown theme: $theme" >&2; exit 1; }
-ZSH=/home/linuxbrew/.linuxbrew/bin/zsh
-[[ -x $ZSH ]] || { echo "zsh is not installed yet. Run (changes no configs):
-  brew install zsh zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search fzf eza bat" >&2; exit 1; }
+ZSH=$(command -v zsh || ls /home/linuxbrew/.linuxbrew/bin/zsh 2>/dev/null || true)
+[[ -n $ZSH ]] || { echo "zsh is not installed yet. Run (changes no configs): ./setup.sh --shell" >&2; exit 1; }
 T=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/rice-try.XXXX"); trap 'rm -rf "$T"' EXIT
-cp "$SRC/kitty/kitty.conf" "$T/kitty.conf"
+sed "s|^shell .*|shell                       $ZSH --login|" "$SRC/kitty/kitty.conf" > "$T/kitty.conf"
 cp "$SRC/kitty/themes/$theme.conf" "$T/current-theme.conf"
 cp "$SRC/zsh/.zshrc" "$T/.zshrc"
 sed "s/^palette = .*/palette = \"${theme#neutral-}\"/" "$SRC/starship/starship.toml" > "$T/starship.toml"
