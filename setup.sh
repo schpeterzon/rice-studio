@@ -162,7 +162,14 @@ fi
 # ---------------------------------------------------------------- check the result
 if [[ $APP == 1 ]]; then
   step "Checking"
-  python3 - <<'PY' || die "Python GTK4/libadwaita bindings are missing (see above)"
+  # Use a Python that has the GTK bindings: the system one, not Homebrew's/pyenv's/conda's
+  PY=""
+  for c in /usr/bin/python3 $(type -ap python3); do
+    "$c" -c "import gi" 2>/dev/null && { PY=$c; break; }
+  done
+  [[ -n $PY ]] || die "no Python with GTK bindings found (PyGObject). Install python-gobject / python3-gobject"
+  ok "Python: $PY"
+  "$PY" - <<'PY' || die "Python GTK4/libadwaita bindings are missing (see above)"
 import gi
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk

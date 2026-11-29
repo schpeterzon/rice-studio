@@ -10,6 +10,16 @@
 """
 import os, sys
 from pathlib import Path
+
+# Homebrew/pyenv/conda Pythons often come first in PATH but lack the GTK bindings (PyGObject).
+# If this interpreter can't import gi, re-run with the system Python, which has them.
+try:
+    import gi  # noqa: F401
+except ImportError:
+    for _py in ("/usr/bin/python3", "/bin/python3"):
+        if os.path.exists(_py) and os.path.realpath(_py) != os.path.realpath(sys.executable) and not os.environ.get("RICE_STUDIO_REEXEC"):
+            os.environ["RICE_STUDIO_REEXEC"] = "1"
+            os.execv(_py, [_py, os.path.abspath(__file__)] + sys.argv[1:])
 here = Path(__file__).resolve().parent.parent
 for cand in (here, Path.home() / ".local/share/rice-studio/app"):
     if (cand / "ricestudio").is_dir():
