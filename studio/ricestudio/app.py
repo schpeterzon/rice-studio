@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import app_ascii, core, palettes, render
+from . import app_ascii, core, palettes, render, skin
 
 APP_ID = "dev.rice.Studio"
 
@@ -909,6 +909,12 @@ class Window(Adw.ApplicationWindow):
         new.set_child(Adw.ButtonContent(icon_name="list-add-symbolic", label="New"))
         new.connect("clicked", lambda *_: self.new_preset())
         hb.pack_start(new)
+        look = Gio.SimpleAction.new_stateful("terminal-look", None, GLib.Variant.new_boolean(skin.enabled()))
+        look.connect("change-state", self._on_look)
+        self.add_action(look)
+        menu = Gio.Menu()
+        menu.append("Terminal look", "win.terminal-look")
+        hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
         tv.add_top_bar(hb)
         self.banner = Adw.Banner(title="")
         tv.add_top_bar(self.banner)
@@ -940,6 +946,10 @@ class Window(Adw.ApplicationWindow):
         bg(core.ensure_builtins, lambda _, e: self._after_init(e))
 
     # ------------------------------------------------------------------ basics
+    def _on_look(self, action, value):
+        action.set_state(value)
+        skin.apply(value.get_boolean(), save=True)
+
     def toast(self, msg, button=None, cb=None, timeout=4):
         t = Adw.Toast(title=msg, timeout=timeout)
         if button:
@@ -1311,6 +1321,7 @@ class App(Adw.Application):
             prov = Gtk.CssProvider()
             prov.load_from_string(CSS)
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            skin.apply()
             win = Window(self)
         win.present()
 

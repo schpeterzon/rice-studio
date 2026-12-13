@@ -44,6 +44,7 @@ A native GTK4 / libadwaita app for KDE Plasma. Every **preset is a whole desktop
 | **CLI too** | `rice-studio apply Night`, `rice-studio snapshot "Gaming"`, `rice-studio restore`. |
 | **Live ASCII wallpapers** | Eight animated scenes that react to the pointer, clicks and sound, plus a converter that turns your pictures, GIFs and videos into ASCII. See [below](#live-ascii-wallpapers). |
 | **Fetch** | A fastfetch configurator: logo (shapes, text, pictures, the distro logo), colours, an animation, and the info lines' layout, icons and order. See [below](#fetch-animated-fastfetch-logos). |
+| **Terminal look** | The app itself is drawn like a text-mode UI: monospace type, thin square frames, a dot-matrix background and a few sharp accent colours. Switch back to the regular libadwaita look from the ☰ menu (*Terminal look*). |
 | **Icons, not emoji** | Prompts use Nerd Font icons (your distro logo: CachyOS/Arch, Fedora/Bazzite…, folder, git branch) with no emoji anywhere. |
 
 ### Editor
