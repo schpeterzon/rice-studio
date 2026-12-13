@@ -101,7 +101,7 @@ Every wallpaper ships in **3840×2160** and **3440×1440** (ultrawide), all gene
 **Detailed · Dot Orbit**: a halftone planet, orbit, wave ribbons and HUD labels on a dot grid
 <img src="docs/wallpapers/dot-orbit.jpg" alt="Dot Orbit" width="100%">
 
-**Detailed · Dot series**: more in the Dot Orbit style: Circuit, Signal, Eclipse, Globe, Relief and Radar
+**Detailed · Dot series**: more in the Dot Orbit style: Signal, Eclipse, Globe, Radar, Terrain, Skyline, Station and Turbine
 <img src="docs/wallpapers/dot-series.jpg" alt="Dot series wallpapers" width="100%">
 
 ---
@@ -316,7 +316,7 @@ rice-studio/
 python3 -m venv .venv && .venv/bin/pip install numpy scipy pillow
 .venv/bin/python generators/minimal.py   out/minimal
 .venv/bin/python generators/dot_orbit.py out/detailed
-.venv/bin/python generators/dot_series.py out/detailed          # all six, or name some: circuit signal eclipse globe relief radar
+.venv/bin/python generators/dot_series.py out/detailed          # all of them, or name some: signal eclipse globe radar terrain skyline station turbine
 .venv/bin/python generators/generative.py aurora out/extra   # aurora|dunes|flow|planet|liquid|topo
 python3 generators/themes.py out/themes                       # needs ImageMagick (rsvg)
 ```

@@ -3,7 +3,7 @@ halftone subject and vivid accent dots, with a soft glow. No text.
 Every element snaps to one dot grid. Coordinates: u centred (0 = middle), v 0..1 top to bottom,
 both in screen heights.
 
-    python generators/dot_series.py out/detailed [circuit signal eclipse globe relief radar]
+    python generators/dot_series.py out/detailed [signal eclipse globe radar terrain skyline station turbine]
     DOT_SIZE=1600x900 python generators/dot_series.py /tmp/preview      # quick previews
 """
 import sys, os, math, numpy as np
@@ -138,73 +138,6 @@ def snap(u, v): return round(u / SP) * SP, 0.5 + round((v - 0.5) / SP) * SP
 
 
 # ================================================================== scenes
-def circuit(W, H, out):
-    """A chip on a board: halftone package, pins, routed traces with signals running down a few of them."""
-    g = Grid(W / H)
-    LIME, CYAN, TRACE = '#b6ff3c', '#2fd6ff', '#4a5262'
-    busy = np.zeros(g.u.shape, bool)
-    vias = []
-
-    def chip(cx, cy, half, die_col, traces_p):
-        cx, cy = snap(cx, cy)
-        dx, dy = (g.u - cx) / half, (g.v - cy) / half
-        inside = (np.abs(dx) <= 1) & (np.abs(dy) <= 1)
-        lam = np.clip(0.75 - 0.25 * dx - 0.3 * dy + 0.12 * noise(g.u * 20, g.v * 20), 0, 1)       # lit from the upper left
-        edge = np.maximum(np.abs(dx), np.abs(dy)) > 1 - 1.5 * SP / half                           # bevel
-        e = np.where(edge, 0.55 + 0.45 * np.clip(-dx - dy, 0, 1), lam ** 2.2 * 0.75)
-        g.put(inside, RMIN + (RMAX - RMIN) * e, ramp([(0, '#3a404c'), (0.6, '#9aa3b2'), (1, LIT)], e))
-        die = (np.abs(dx) <= 0.42) & (np.abs(dy) <= 0.42)
-        n = noise(g.u * 30, g.v * 30, oct=2)
-        g.put(die, RMAX * (0.35 + 0.55 * n), hexc(die_col) * (0.45 + 0.7 * n)[..., None])
-        busy[inside] = True
-        # pins and traces on every side
-        j0, i0 = g.cell(cx, cy); k = int(round(half / SP))
-        for side, (sj, si) in enumerate(((0, 1), (0, -1), (1, 0), (-1, 0))):
-            for off in range(-k + 2, k - 1, 2):
-                j, i = (j0 + off, i0 + si * (k + 1)) if si else (j0 + sj * (k + 1), i0 + off)
-                for p in range(2):                                                  # the pin itself
-                    jj, ii = j + sj * p, i + si * p
-                    if g.ok(jj, ii): g.rad[jj, ii] = RMAX * 0.8; g.col[jj, ii] = hexc('#c4cad4'); busy[jj, ii] = True
-                if g.rng.random() > traces_p: continue
-                route(j + sj * 2, i + si * 2, sj, si)
-
-    def route(j, i, sj, si):
-        cells = []; d = (sj, si); legs = [g.rng.integers(2, 10), g.rng.integers(3, 14), g.rng.integers(12, 60)]
-        bend = 1 if g.rng.random() < 0.5 else -1
-        for leg, n in enumerate(legs):
-            if leg == 1:                                                           # 45 degree jog
-                d = (d[0] + d[1] * bend, d[1] + d[0] * bend) if d[0] == 0 or d[1] == 0 else d
-            if leg == 2:                                                           # back to straight
-                d = (sj, si) if g.rng.random() < 0.6 else ((0, si or bend) if sj else (sj or bend, 0))
-            for _ in range(n):
-                if not g.ok(j, i) or busy[j, i] or (cells and any(busy[j + a, i + b] for a, b in ((0, 1), (0, -1), (1, 0), (-1, 0)) if g.ok(j + a, i + b) and (j + a, i + b) != cells[-1])):
-                    break
-                cells.append((j, i)); busy[j, i] = True
-                j, i = j + d[0], i + d[1]
-        if len(cells) < 4: return
-        r = g.rng.random(); col = LIME if r < 0.22 else CYAN if r < 0.36 else None
-        pulse = g.rng.random()
-        for k, (cj, ci) in enumerate(cells):
-            t = k / (len(cells) - 1)
-            if col:
-                f = 0.35 + 0.65 * math.exp(-((t - pulse) / 0.12) ** 2)                # a signal travelling down the trace
-                g.rad[cj, ci] = 0.0016 + 0.0026 * f; g.col[cj, ci] = hexc(col) * (0.35 + 0.65 * f)
-            else:
-                g.rad[cj, ci] = 0.0021; g.col[cj, ci] = hexc(TRACE)
-        ej, ei = cells[-1]
-        vias.append((float(g.u[ej, ei]), float(g.v[ej, ei]), col or '#8a92a2'))
-
-    chip(0.30, 0.47, 0.17, '#2fd6ff', 1.0)
-    chip(-0.55, 0.26, 0.06, '#b6ff3c', 0.9)
-    chip(-0.42, 0.74, 0.045, '#2fd6ff', 0.6)
-    chip(0.86, 0.80, 0.05, '#b6ff3c', 0.6)
-    c = Canvas(W, H, g, bloom=[(0.30, 0.47, 0.4, '#0f2a33', 0.6), (-0.55, 0.26, 0.2, '#1c2a10', 0.4)])
-    c.dots(glow=0.6)
-    for x, y, col in vias:
-        c.ring(x, y, 0.0055, col, 0.75 if col != '#8a92a2' else 0.45, halo=0.12 if col != '#8a92a2' else 0)
-    c.finish(out)
-
-
 def signal(W, H, out):
     """An oscilloscope: graticule, two dotted waveforms and a spectrum along the bottom."""
     g = Grid(W / H)
@@ -329,47 +262,6 @@ def globe(W, H, out):
     c.finish(out)
 
 
-def relief(W, H, out):
-    """A topographic map: halftone hillshade, dotted contour lines and a route between waypoints."""
-    g = Grid(W / H)
-    AMBER, TEAL = '#ffb020', '#2ee6c8'
-    h = noise(g.u * 1.3 + 4, g.v * 1.3 + 2, oct=5)
-    h = h + 0.35 * np.exp(-(((g.u - 0.35) / 0.25) ** 2 + ((g.v - 0.42) / 0.2) ** 2))           # a massif right of centre
-    h = (h - h.min()) / (h.max() - h.min())
-    gy, gx = np.gradient(h)
-    shade = np.clip(0.5 - (gx * -0.7 + gy * -0.7) * 14, 0, 1)                              # light from the upper left
-    g.grow(shade * 0.55 * (0.4 + 0.6 * h), ramp([(0, DOT), (1, '#8a93a3')], shade), hi=RMAX * 0.7)
-    lv = h * 9
-    near = np.abs(lv - np.round(lv))
-    gm = np.hypot(gx, gy) * 9 + 1e-4
-    line = near / gm < 0.42                                                                  # about one dot wide
-    index = (np.round(lv) % 5 == 0)
-    g.put(line & ~index, 0.0022 + 0.0014 * h, ramp([(0, '#3d4452'), (1, '#8a92a2')], h))
-    index = (np.round(lv) % 3 == 0)
-    g.put(line & index, 0.0028 + RMAX * 0.45 * h, ramp([(0, '#6a7282'), (1, LIT)], h))
-    # summit
-    sj, si = np.unravel_index(np.argmax(np.where(np.abs(g.u) < 0.8, h, 0)), h.shape)
-    sx, sy = float(g.u[sj, si]), float(g.v[sj, si])
-    # route: a smooth curve from the lower left up to the summit
-    P0, P1, P2, P3 = (-0.75, 0.86), (-0.35, 0.95), (-0.05, 0.25), (sx, sy)
-    pts = []
-    for t in np.linspace(0, 1, 200):
-        a = (1 - t) ** 3; b = 3 * (1 - t) ** 2 * t; cc = 3 * (1 - t) * t * t; d = t ** 3
-        pts.append((a * P0[0] + b * P1[0] + cc * P2[0] + d * P3[0], a * P0[1] + b * P1[1] + cc * P2[1] + d * P3[1]))
-    route = g.path(pts, AMBER, size=0.85)
-    # a river in the low ground
-    rv = [(x, 0.62 + 0.18 * math.sin(x * 2.2 + 1) + 0.05 * math.sin(x * 7)) for x in np.linspace(-1.3, 1.3, 120)]
-    g.path(rv, TEAL, size=0.7, fade=lambda t: 0.55 + 0.45 * math.sin(t * 9) ** 2)
-    c = Canvas(W, H, g, bloom=[(sx, sy, 0.35, '#2a2210', 0.45), (0, 0.65, 0.5, '#0d2a2a', 0.3)])
-    c.dots(glow=0.55)
-    wp = [pts[0], pts[70], pts[140]]
-    for x, y in wp:
-        x, y = snap(x, y); c.ring(x, y, 0.007, AMBER, 0.8)
-    x, y = snap(sx, sy)
-    c.ring(x, y, 0.009, AMBER, 1.0, halo=0.3); c.ring(x, y, 0.022, AMBER, 0.45); c.ring(x, y, 0.036, AMBER, 0.2)
-    c.finish(out)
-
-
 def radar(W, H, out):
     """A radar scope: range rings, a fading sweep and contacts."""
     g = Grid(W / H)
@@ -377,15 +269,16 @@ def radar(W, H, out):
     X, Y, R = 0.26, 0.50, 0.42
     dx, dy = g.u - X, g.v - Y; d = np.hypot(dx, dy); a = np.arctan2(dy, dx)
     inside = d < R
+    g.put(inside, 0.0021, hexc('#163322'))                                   # phosphor screen
     # range rings and cross hairs
     for rr in (0.105, 0.21, 0.315, R):
-        g.put(np.abs(d - rr) < SP * 0.5, 0.0026 if rr < R else 0.0032, hexc('#4a5262' if rr < R else '#7a8292'))
+        g.put(np.abs(d - rr) < SP * 0.5, 0.0028 if rr < R else 0.0036, hexc('#3f7a55' if rr < R else '#9aa3b2'))
     axes = inside & ((np.abs(dx) < SP / 2) | (np.abs(dy) < SP / 2))
-    g.put(axes & ((g.i + g.j) % 2 == 0), 0.0024, hexc('#4a5262'))
+    g.put(axes & ((g.i + g.j) % 2 == 0), 0.0026, hexc('#3f7a55'))
     # sweep: bright leading edge, a long fading tail behind it
     s0 = math.radians(-35)
     behind = np.mod(s0 - a, 2 * math.pi)
-    tail = np.exp(-behind / 1.3) * inside
+    tail = np.exp(-behind / 1.8) * inside
     clutter = 0.6 + 0.4 * noise(g.u * 14, g.v * 14, oct=2)
     I = tail * clutter * sst(0.0, 0.08, d)
     g.grow(I, ramp([(0, '#103a22'), (0.6, GREEN), (1, '#d8ffe8')], I), hi=RMAX * 0.95)
@@ -393,18 +286,209 @@ def radar(W, H, out):
     g.put(edge, RMAX * 0.9, hexc('#d8ffe8'))
     # land returns: blobs in the swept area
     land = (noise(g.u * 5 + 9, g.v * 5 + 2, oct=3) > 0.56) & inside & (d > 0.15)
-    g.grow(land * (0.25 + 0.6 * tail), ramp([(0, '#1f5a36'), (1, '#a8ffcb')], tail), hi=RMAX * 0.8)
+    g.grow(land * (0.4 + 0.6 * tail), ramp([(0, '#2a7a4a'), (1, '#e0fff0')], tail), hi=RMAX * 0.9)
     c = Canvas(W, H, g, bloom=[(X, Y, 0.45, '#0e2a1a', 0.6)])
     c.dots(glow=0.65)
     # contacts: rings and short heading lines
     for (r_, an, col, hd) in [(0.27, -0.55, GREEN, 0.8), (0.18, -1.1, GREEN, 2.4), (0.36, -0.2, RED, 3.4), (0.12, 0.6, GREEN, 1.6)]:
         x, y = snap(X + r_ * math.cos(an), Y + r_ * math.sin(an))
-        c.ring(x, y, 0.006, col, 0.95, halo=0.25); c.ring(x, y, 0.014, col, 0.35)
+        c.ring(x, y, 0.008, col, 1.0, halo=0.35); c.ring(x, y, 0.02, col, 0.45); c.ring(x, y, 0.032, col, 0.18)
         c.stroke(c.seg(x, y, x + 0.03 * math.cos(hd), y + 0.03 * math.sin(hd)), 0.0006, col, 0.7)
     c.finish(out)
 
 
-SCENES = {'circuit': circuit, 'signal': signal, 'eclipse': eclipse, 'globe': globe, 'relief': relief, 'radar': radar}
+def ball(g, x, y, R, stops, cool='#6f8cff', tex=0.0, L=(-0.62, -0.58, 0.30)):
+    """The Dot Orbit planet: dots grow with the light, a cool bounce light on the dark limb."""
+    dx, dy = (g.u - x) / R, (g.v - y) / R; d2 = dx * dx + dy * dy; inside = d2 < 1
+    z = np.sqrt(np.clip(1 - d2, 0, 1)); L = np.array(L, np.float32); L /= np.linalg.norm(L)
+    lam = np.clip(dx * L[0] + dy * L[1] + z * L[2], 0, 1)
+    if tex: lam = np.clip(lam * (1 - tex + tex * 1.6 * noise(dx * 3 + x * 9, dy * 3 + y * 9)), 0, 1)
+    back = (1 - z) ** 1.6 * np.clip(-(dx * L[0] + dy * L[1]) * 1.2, 0, 1) * 0.55
+    col = ramp(stops, lam) + hexc(cool) * back[..., None] * 0.9
+    rad = np.maximum(0.0012 + (RMAX - 0.0012) * lam ** 0.9, 0.0017 + back * RMAX * 0.5)
+    g.put(inside, rad, col)
+    g.rad = np.where((d2 >= 1) & (d2 < 1.22), g.rad * 0.45, g.rad)
+    return lam, inside, dx, dy, d2
+
+WHITE_BALL = [(0, DOT), (0.55, '#9aa3b2'), (1, LIT)]
+
+
+def terrain(W, H, out):
+    """A mountain range in halftone under a big moon, an orange trajectory arcing over it."""
+    g = Grid(W / H)
+    MX, MY, MR = 0.36, 0.27, 0.17
+    ball(g, MX, MY, MR, WHITE_BALL, tex=0.25)
+    hz, camH = 0.62, 0.55
+    def hfun(x, z):
+        n = noise(x * 0.32 + 5, z * 0.32 + 1 + 0 * x, oct=5)
+        r = 1 - np.abs(2 * n - 1)
+        return r ** 2.2 * (0.05 + 0.95 * sst(1.5, 7, z)) * 2.1
+    u = g.u[0]; top = np.full(u.shape, 9.0)
+    lamg = np.zeros(g.u.shape, np.float32); dep = np.zeros(g.u.shape, np.float32); hg = np.zeros(g.u.shape, np.float32)
+    hit = np.zeros(g.u.shape, bool)
+    for z in np.geomspace(0.3, 40, 700):
+        x = u * z; h = hfun(x, z)
+        vs = hz + (camH - h) / z * 0.9
+        m = (g.v >= vs[None, :]) & (g.v < top[None, :])
+        if m.any():
+            dhdx = (hfun(x + 0.04, z) - h) / 0.04; dhdz = (hfun(x, z + 0.06) - h) / 0.06
+            lam = np.clip(0.12 - 0.9 * dhdx + 0.3 * dhdz + 0.45 * h, 0, 1)        # moonlight from the upper left
+            lamg = np.where(m, lam[None, :], lamg); dep = np.where(m, z, dep); hg = np.where(m, h[None, :], hg)
+            hit |= m
+        top = np.minimum(top, vs)
+    fog = np.exp(-dep / 10)
+    I = lamg * (0.45 + 0.55 * fog) * (0.25 + 0.75 * sst(0.5, 4, dep))
+    col = ramp([(0, '#232833'), (0.5, '#7d8698'), (1, LIT)], I) * (0.75 + 0.25 * fog)[..., None]
+    col = np.where((hg > 1.3)[..., None] & (lamg > 0.45)[..., None], hexc(LIT) * (0.6 + 0.4 * fog)[..., None], col)   # snow caps
+    g.put(hit, RMIN + (RMAX - RMIN) * np.clip(I, 0, 1) ** 1.1, col)
+    # trajectory: a tilted ellipse, behind the moon and the mountains where they cover it
+    th = math.radians(-9); ca, sa = math.cos(th), math.sin(th); A, B = 0.62, 0.11
+    ci = lambda uu: int(np.clip(round(uu / SP) + g.NU, 0, len(top) - 1))
+    for t in np.linspace(0, 2 * math.pi, 3000, endpoint=False):
+        ex, ey = A * math.cos(t), B * math.sin(t)
+        px, py = MX + ex * ca + ey * sa, MY + 0.05 - ex * sa + ey * ca
+        if ey < 0 and (px - MX) ** 2 + (py - MY) ** 2 < MR * MR: continue
+        if py >= top[ci(px)]: continue
+        j, i = g.cell(px, py)
+        if g.ok(j, i):
+            f = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t))
+            g.rad[j, i] = 0.0016 + 0.0026 * f; g.col[j, i] = hexc('#ff6b4a') * (0.35 + 0.65 * f)
+    st = (g.rng.random(g.u.shape) < 0.012) & ~hit & (((g.u - MX) ** 2 + (g.v - MY) ** 2) > (MR * 1.3) ** 2)
+    g.put(st, RMAX * g.rng.uniform(0.2, 0.45, g.u.shape), hexc(LIT) * g.rng.uniform(0.4, 0.9, g.u.shape)[..., None])
+    c = Canvas(W, H, g, bloom=[(MX, MY, 0.45, '#16203a', 0.6), (0, hz, 0.6, '#1a1f30', 0.4)])
+    c.dots(glow=0.55)
+    t = math.radians(62); ex, ey = A * math.cos(t), B * math.sin(t)
+    fx, fy = snap(MX + ex * ca + ey * sa, MY + 0.05 - ex * sa + ey * ca)
+    c.ring(fx, fy, 0.0085, '#ff6b4a', 1.0, halo=0.35); c.ring(fx, fy, 0.022, '#ff6b4a', 0.5); c.ring(fx, fy, 0.034, '#ff6b4a', 0.2)
+    c.finish(out)
+
+
+def skyline(W, H, out):
+    """A city at night: halftone towers with lit windows, a moon, light trails along the bottom."""
+    g = Grid(W / H)
+    rng = np.random.default_rng(5)
+    ball(g, 0.52, 0.22, 0.10, WHITE_BALL, tex=0.2)
+    aw = W / H / 2; GROUND = 0.9
+    beacons = []
+    for layer, (tmin, tmax, shade, wmin, wmax, p) in enumerate([(0.30, 0.55, 0.45, 4, 9, 0.2), (0.45, 0.78, 1.0, 3, 8, 0.3)]):
+        x = round((-aw - 0.06) / SP) * SP
+        while x < aw + 0.06:
+            w = int(rng.integers(wmin, wmax)) * SP; topv = 0.5 + round((rng.uniform(tmin, tmax) - 0.5) / SP) * SP
+            if layer == 1 and abs(x - 0.25) < 0.2: topv = max(topv, 0.5 + round((rng.uniform(0.6, 0.78) - 0.5) / SP) * SP)   # leave the moon visible
+            m = (g.u >= x - SP / 2) & (g.u < x + w - SP / 2) & (g.v >= topv - SP / 2) & (g.v < GROUND)
+            rel = (g.u - x) / w
+            lam = shade * (0.25 + 0.55 * (1 - rel) ** 1.5) * (0.8 + 0.2 * noise(g.u * 30, g.v * 30, oct=1))
+            g.put(m, 0.0019 + (RMAX * 0.72 - 0.0019) * lam, ramp([(0, '#232833'), (0.6, '#6a7282'), (1, '#b8c0cc')], lam))
+            i0, j0 = g.cell(x, topv)[1], g.cell(x, topv)[0]
+            win = m & ((g.i - i0) % 2 == 1) & ((g.j - j0) % 2 == 1) & (g.u > x) & (g.u < x + w - SP * 1.4)
+            on = win & (rng.random(g.u.shape) < p)
+            warm = rng.random(g.u.shape) < 0.7
+            wc = np.where(warm[..., None], hexc('#ffd9a0'), hexc('#bfe3ff')) * (0.55 + 0.45 * shade) * rng.uniform(0.6, 1, g.u.shape)[..., None]
+            g.put(on, RMAX * (0.45 + 0.35 * rng.random(g.u.shape)) * shade ** 0.5, wc)
+            edge = m & (np.abs(g.u - x) < SP / 2)
+            g.put(edge & (g.j % 2 == 0), 0.0016, hexc('#14171d'))
+            if layer == 1 and topv < 0.56 and w >= 4 * SP:
+                bx, by = snap(x + (w // SP // 2) * SP, topv)
+                g.path([(bx, by), (bx, by - 0.05)], '#8a92a2', size=0.45)
+                beacons.append((bx, by - 0.05 - SP))
+            x += w + int(rng.integers(0, 2)) * SP
+    # light trails along the street
+    for yl, c0, c1, ph in [(0.925, '#ff6b4a', '#ffd0b0', 0.3), (0.955, '#6f8cff', '#e6ebff', 2.1)]:
+        I = np.exp(-((g.v - yl) / 0.007) ** 2) * (0.35 + 0.65 * sst(-0.4, 0.9, np.sin(g.u * 6 + ph)))
+        g.grow(I, ramp([(0, DOT), (0.6, c0), (1, c1)], I))
+    st = (g.rng.random(g.u.shape) < 0.01) & (g.v < 0.4) & (g.rad < 0.0025)
+    g.put(st, RMAX * g.rng.uniform(0.2, 0.4, g.u.shape), hexc(LIT) * g.rng.uniform(0.4, 0.8, g.u.shape)[..., None])
+    c = Canvas(W, H, g, bloom=[(0.52, 0.22, 0.3, '#16203a', 0.5), (0, 0.95, 0.5, '#3a1a12', 0.45), (0.4, 0.7, 0.6, '#141a2e', 0.4)])
+    c.dots(glow=0.6)
+    for bx, by in beacons:
+        c.ring(bx, by, 0.004, '#ff4d6d', 0.9, halo=0.3)
+    c.finish(out)
+
+
+def station(W, H, out):
+    """A ring station over a planet's limb: halftone torus, solar wings, an atmosphere catching the sun."""
+    g = Grid(W / H)
+    CYAN, ORANGE = '#2fd6ff', '#ff8a3d'
+    PX, PY, PR = -0.25, 1.78, 1.18
+    lam, inside, dx, dy, d2 = ball(g, PX, PY, PR, [(0, '#1a2030'), (0.5, '#4a6a90'), (0.85, '#b8d4f0'), (1, LIT)], tex=0.35, L=(-0.75, -0.6, 0.2))
+    d = np.sqrt(d2)
+    atm = (d >= 1) & (d < 1 + 1.3 * SP / PR)
+    side = np.clip((g.u - PX) / PR, -1, 1)
+    g.put(atm, RMAX * 0.6, ramp([(0, ORANGE), (0.45, '#ffd08a'), (0.55, CYAN), (1, '#1f6aa0')], 0.5 + 0.5 * side * 1.6))
+    halo = (d >= 1 + 1.3 * SP / PR) & (d < 1 + 3 * SP / PR)
+    g.put(halo, 0.0024, ramp([(0, '#7a3a1a'), (0.5, '#1f4a6a'), (1, '#16283a')], 0.5 + 0.5 * side * 1.6))
+    CX, CY = 0.36, 0.30
+    th = math.radians(-16); ca, sa = math.cos(th), math.sin(th); K = 0.38; Rr, wr = 0.2, 0.026
+    ex_, ey_ = g.u - CX, g.v - CY
+    xd = ex_ * ca - ey_ * sa; yd = (ex_ * sa + ey_ * ca) / K; rd = np.hypot(xd, yd); ang = np.arctan2(yd, xd)
+    ringm = np.abs(rd - Rr) < wr
+    seg = np.mod(ang * 16 / (2 * math.pi), 1) < 0.86
+    rl = np.clip(0.55 - 0.45 * xd / Rr * 0.8 + 0.25 * (np.abs(rd - Rr) / wr < 0.4), 0, 1) * np.where(seg, 1, 0.35)
+    rcol = ramp(WHITE_BALL, rl); rrad = 0.0015 + (RMAX - 0.0015) * rl
+    front = yd > 0
+    g.put(ringm & ~front, rrad * 0.85, rcol * 0.8)
+    maj = (ca, -sa); up = (-sa, -ca)
+    def to_scr(a, b): return CX + a * maj[0] + b * up[0], CY + a * maj[1] + b * up[1]
+    # a truss through the hub along the ring's long axis, solar wings at both ends
+    for sgn in (1, -1):
+        e = to_scr(0.36 * sgn, 0)
+        g.path([to_scr(0.03 * sgn, 0), e], '#c4cad4', size=0.6)
+        pa = (g.u - e[0]) * maj[0] + (g.v - e[1]) * maj[1]; pb = (g.u - e[0]) * up[0] + (g.v - e[1]) * up[1]
+        wing = (np.abs(pa) < 0.032) & (np.abs(pb) > 0.012) & (np.abs(pb) < 0.15)
+        frame = np.mod((np.abs(pb) - 0.012) / 0.138 * 5, 1) < 0.18
+        lit = np.clip(0.75 + pb * 2.5 - pa * 4, 0.2, 1)
+        g.put(wing & ~frame, RMAX * (0.5 + 0.35 * lit), ramp([(0, '#0f2a6a'), (0.6, '#2a6cff'), (1, '#8fc4ff')], lit))
+        g.put(wing & frame, 0.0024, hexc('#8a92a2'))
+    # spokes
+    for t in (math.pi / 4, 3 * math.pi / 4, 5 * math.pi / 4, 7 * math.pi / 4):
+        xa, ya = Rr * math.cos(t), Rr * math.sin(t) * K
+        g.path([(CX, CY), (CX + xa * ca + ya * sa, CY - xa * sa + ya * ca)], '#9aa3b2', size=0.55)
+    ball(g, CX, CY, 0.04, WHITE_BALL)
+    g.put(ringm & front, rrad, rcol)
+    lights = ringm & front & ~seg & (g.rng.random(g.u.shape) < 0.5)
+    g.put(lights, RMAX * 0.55, hexc(ORANGE))
+    st = (g.rng.random(g.u.shape) < 0.012) & ~inside & (d > 1.05) & (g.rad < 0.0025)
+    g.put(st, RMAX * g.rng.uniform(0.2, 0.45, g.u.shape), hexc(LIT) * g.rng.uniform(0.4, 0.9, g.u.shape)[..., None])
+    c = Canvas(W, H, g, bloom=[(CX, CY, 0.4, '#16203a', 0.55), (PX - 0.6, 0.62, 0.35, '#5a2a10', 0.35), (0.6, 0.62, 0.4, '#0f3a5a', 0.35)])
+    c.dots(glow=0.6)
+    c.finish(out)
+
+
+def turbine(W, H, out):
+    """A jet engine fan, head on: halftone blades, a spiral-marked spinner, a hot accent lip."""
+    g = Grid(W / H)
+    ORANGE, CYAN = '#ff6b4a', '#2fd6ff'
+    X, Y, R = 0.30, 0.50, 0.37
+    dx, dy = g.u - X, g.v - Y; d = np.hypot(dx, dy); r = d / R; th = np.arctan2(dy, dx)
+    light = np.clip(0.55 - 0.45 * (dx * 0.7 + dy * 0.7) / np.maximum(d, 1e-4), 0, 1)
+    cowl = (r >= 1.03) & (r < 1.2)
+    ct = (r - 1.03) / 0.17
+    cl = np.clip(light * (0.55 + 0.45 * np.sin(ct * math.pi)), 0, 1)
+    g.put(cowl, 0.0014 + (RMAX - 0.0014) * cl, ramp(WHITE_BALL, cl))
+    lip = (r >= 0.985) & (r < 1.03)
+    g.put(lip, RMAX * 0.65, ramp([(0, '#7a2a1a'), (1, ORANGE)], 0.4 + 0.6 * light))
+    g.rad = np.where((r >= 1.2) & (r < 1.3), g.rad * 0.45, g.rad)
+    N = 18
+    blades = (r >= 0.2) & (r < 0.985)
+    ph = np.mod((th + 1.1 * r) * N / (2 * math.pi), 1)
+    on = ph < 0.6
+    t = ph / 0.6
+    bl = np.clip(((1 - t) ** 0.7 * 0.75 + 0.15) * (0.55 + 0.6 * light) * (0.6 + 0.5 * r), 0, 1)
+    g.put(blades & on, 0.0013 + (RMAX - 0.0013) * bl, ramp(WHITE_BALL, bl))
+    gap = blades & ~on
+    gi = np.clip((1 - r) * 0.9, 0, 1) * (0.5 + 0.5 * np.sin((1 - ph) * math.pi))
+    g.put(gap, 0.0012 + RMAX * 0.5 * gi, ramp([(0, '#0b1820'), (0.6, '#0f5a7a'), (1, CYAN)], gi))
+    spin = r < 0.2
+    z = np.sqrt(np.clip(1 - (r / 0.2) ** 2, 0, 1))
+    sl = np.clip(0.3 + 0.6 * light * z + 0.2 * z, 0, 1)
+    mark = np.mod((th + r * 22) / (2 * math.pi), 1) < 0.5
+    g.put(spin, 0.0013 + (RMAX - 0.0013) * sl, np.where(mark[..., None], ramp(WHITE_BALL, sl), ramp([(0, '#1a1e26'), (1, '#4d5464')], sl)))
+    c = Canvas(W, H, g, bloom=[(X, Y, 0.5, '#0f2a3a', 0.6), (X, Y, 0.15, '#0f4a5a', 0.3)])
+    c.dots(glow=0.6)
+    c.finish(out)
+
+
+SCENES = {'signal': signal, 'eclipse': eclipse, 'globe': globe, 'radar': radar, 'terrain': terrain, 'skyline': skyline, 'station': station, 'turbine': turbine}
 
 if __name__ == '__main__':
     o = sys.argv[1]; os.makedirs(o, exist_ok=True)
