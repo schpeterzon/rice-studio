@@ -207,9 +207,9 @@ Everything is per user: the app goes to `~/.local/share/rice-studio` and `~/.loc
 
 ### Updates
 
-Rice Studio checks GitHub when it starts and shows a banner when the branch it was installed from has new commits. **Update…** lists the changes, installs them and offers to restart the app. You can also check from the menu (**Check for updates**), turn the check at start off there, or run .
+Rice Studio checks GitHub when it starts and shows a banner when the branch it was installed from has new commits. **Update…** lists the changes, installs them and offers to restart the app. You can also check from the menu (**Check for updates**), turn the check at start off there, or run `rice-studio update`.
 
-- It works through the git checkout you installed from (the folder  ran in), using the credentials git already has, so it also works while the repository is private.
+- It works through the git checkout you installed from (the folder `setup.sh` ran in), using the credentials git already has, so it also works while the repository is private.
 - A clean checkout is fast-forwarded and reinstalled. If it has local changes, the new version is exported to a temporary folder and installed from there, and your checkout is left as it is.
 - Presets, restore points and settings are kept. If the live wallpaper plugin changed, Plasma loads it after a restart (or logging out and back in).
 
