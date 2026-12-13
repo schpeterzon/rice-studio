@@ -1,6 +1,7 @@
 // ASCII Live wallpaper: hosts Rice Studio's ASCII engine (contents/engine/index.html) in a web view,
 // or plays a video file as is. Rice Studio writes these settings; the wallpaper dialog can change them too.
 import QtQuick
+import QtQuick.Window
 import QtWebEngine
 import QtMultimedia
 import org.kde.plasma.plasmoid
@@ -39,6 +40,46 @@ WallpaperItem {
         ignoreUnknownSignals: true
         function onPermissionRequested(permission) { permission.grant(); }
         function onFeaturePermissionRequested(securityOrigin, feature) { web.grantFeaturePermission(securityOrigin, feature, true); }
+    }
+
+    // ---- pointer -------------------------------------------------------------------------------
+    // Plasma's desktop layer (icons, selection, menus) sits above the wallpaper and takes the mouse,
+    // so the web page never sees it. Hover is delivered to every ancestor of the hovered item, so a
+    // HoverHandler on the window's root item sees the pointer without taking it from the desktop.
+    // Clicks are watched by a passive PointHandler on a transparent item on top; the desktop still
+    // gets them too. Positions are sent to the page at most once per frame.
+    property point pointerPos: Qt.point(0, 0)
+    readonly property bool reactive: root.mode !== "video"
+
+    HoverHandler {
+        parent: root.Window.contentItem || root
+        enabled: root.reactive
+        onPointChanged: {
+            root.pointerPos = root.mapFromItem(parent, point.position.x, point.position.y);
+            if (!pointerSend.running) pointerSend.start();
+        }
+        onHoveredChanged: web.runJavaScript("window.riceHover && riceHover(" + hovered + ")")
+    }
+    Item {
+        id: clickWatch
+        parent: root.Window.contentItem || root
+        anchors.fill: parent
+        z: 1000000
+        enabled: root.reactive
+        PointHandler {
+            acceptedButtons: Qt.LeftButton
+            onActiveChanged: if (active) {
+                var p = root.mapFromItem(clickWatch, point.position.x, point.position.y);
+                web.runJavaScript("window.riceClick && riceClick(" + p.x + "," + p.y + ")");
+            }
+        }
+    }
+    Timer {
+        id: pointerSend
+        interval: 16
+        onTriggered: {
+            web.runJavaScript("window.ricePointer && ricePointer(" + root.pointerPos.x + "," + root.pointerPos.y + ")");
+        }
     }
 
     MediaPlayer {

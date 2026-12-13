@@ -18,7 +18,7 @@ install -m 755 "$SRC/bin/rice-studio" "$HOME/.local/bin/rice-studio"
 install -m 755 "$SRC/bin/rice-fetch" "$HOME/.local/bin/rice-fetch"
 # keep an installed live-wallpaper plugin in step with this version
 if [[ -d "$HOME/.local/share/plasma/wallpapers/dev.rice.asciiwallpaper" ]]; then
-  "$HOME/.local/bin/rice-studio" live install >/dev/null 2>&1 || true
+  "$HOME/.local/bin/rice-studio" live install 2>/dev/null | grep -i restart || true
 fi
 cat > "$HOME/.local/share/applications/dev.rice.Studio.desktop" <<DESK
 [Desktop Entry]

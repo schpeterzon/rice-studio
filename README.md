@@ -117,10 +117,18 @@ Animated wallpapers drawn entirely with characters, in the **Live wallpaper** ta
 | **Tide** | A moonlit sea; the moon follows the pointer and clicks splash. |
 | **Ember** | Fire, and the pointer leaves flames behind. |
 | **Field** | A flow field that swirls around the pointer; clicks scatter it. |
+| **Lake** | A moonlit lake under snowy peaks; the pointer drags ripples through the water and parts the clouds, clicks drop a stone or shoot a star. |
+| **Aurora** | Northern lights over mountains and a lake; the curtains lean toward the pointer, clicks send a pulse through them. |
+| **Pines** | A pine forest at dusk with drifting fog; fireflies gather around the pointer, clicks scatter them. |
+| **Meadow** | Rolling hills, a lone tree and clouds; the grass bends away from the pointer, clicks send a gust and blow leaves. |
+| **Ocean** | Waves rolling onto a beach at sunset; the sun follows the pointer, clicks splash. |
+| **Dunes** | Desert dunes under the Milky Way, lit from the pointer's side; clicks shoot stars. |
+| **Snowfall** | Snowy mountains and a lit cabin; snow swirls around the pointer, clicks blow it away. |
 
-- **Reactive**: where the desktop is visible the scenes follow the pointer; when there's no pointer they drift on their own with a wandering "ghost" cursor. *React to sound* listens to the default audio input.
+- **Painted landscapes** (Lake, Aurora, Pines, Meadow, Ocean, Dunes, Snowfall) give every character its own colour, in the style of animated ASCII landscape packs. They are drawn live, so they react instead of looping.
+- **Reactive**: Plasma's desktop layer sits above the wallpaper and normally takes the mouse, so the plugin watches the pointer passively (desktop icons, menus and selection keep working). Where the desktop is visible the scenes follow the pointer and answer left clicks; when the pointer is over a window for a moment they drift on their own with a wandering "ghost" cursor. *React to sound* listens to the default audio input.
 - **Your pictures and videos**: *Convert…* turns a picture, GIF or video into an ASCII animation (ffmpeg does the decoding). It is stored as colours per character, so the wallpaper still draws the characters itself and keeps the pointer lens and click ripples. Colours: original, green terminal, amber, ice, monochrome or sunset.
-- **Ready-made ASCII videos**, such as the [ASCII Landscapes pack](https://macaroninoodle.itch.io/ascii-landscapes), play as they are with *Play a video as it is*: download the pack from itch.io, then choose one of its videos.
+- **Ready-made ASCII videos**, such as the [ASCII Landscapes pack](https://macaroninoodle.itch.io/ascii-landscapes), play as they are with *Play a video as it is*, or go through *Convert…* so they react to the pointer like the built-in scenes: buy and download the pack from itch.io, then choose one of its videos.
 - Every change saves a restore point first; *Undo* in the toast or *Switch back* returns to your picture wallpaper. Presets and restore points remember live wallpapers.
 - Try the scenes without installing anything: open `studio/data/ascii/engine/index.html` in a browser (keys 1–9 switch, M for the microphone).
 

@@ -24,6 +24,13 @@ SCENES = [
     ("tide", "Tide", "A moonlit sea; the moon follows the pointer and clicks splash"),
     ("ember", "Ember", "Fire, and the pointer leaves flames behind"),
     ("field", "Field", "A flow field that swirls around the pointer"),
+    ("lake", "Lake", "A moonlit lake under snowy peaks; the pointer drags ripples through the water and parts the clouds, clicks drop a stone or shoot a star"),
+    ("aurora", "Aurora", "Northern lights over mountains and a lake; the curtains lean toward the pointer, clicks send a pulse through them"),
+    ("pines", "Pines", "A pine forest at dusk with drifting fog; fireflies gather around the pointer, clicks scatter them"),
+    ("meadow", "Meadow", "Rolling hills, a lone tree and clouds; the grass bends away from the pointer, clicks send a gust and blow leaves"),
+    ("ocean", "Ocean", "Waves rolling onto a beach at sunset; the sun follows the pointer, clicks splash"),
+    ("dunes", "Dunes", "Desert dunes under the Milky Way, lit from the pointer's side; clicks shoot stars"),
+    ("snowfall", "Snowfall", "Snowy mountains and a lit cabin; snow swirls around the pointer, clicks blow it away"),
 ]
 COLORS = {"source": "Original colours", "green": "Green terminal", "amber": "Amber", "ice": "Ice blue",
           "mono": "Monochrome", "sunset": "Sunset"}

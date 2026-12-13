@@ -14,7 +14,7 @@ Kirigami.FormLayout {
     property int cfg_Fps
     property bool cfg_Audio
 
-    readonly property var scenes: ["eye", "valley", "rain", "plasma", "warp", "tide", "ember", "field"]
+    readonly property var scenes: ["eye", "valley", "rain", "plasma", "warp", "tide", "ember", "field", "lake", "aurora", "pines", "meadow", "ocean", "dunes", "snowfall"]
     readonly property var colors: ["source", "green", "amber", "ice", "mono", "sunset"]
 
     QQC2.ComboBox {

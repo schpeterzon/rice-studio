@@ -5,7 +5,7 @@ from pathlib import Path
 HELP = """\
 Live ASCII wallpapers
   rice-studio live                          list scenes and your converted pictures/videos
-  rice-studio live NAME [--screen N]        use a scene (eye, valley, rain…), a conversion, or a video file
+  rice-studio live NAME [--screen N]        use a scene (eye, lake, aurora…), a conversion, or a video file
          [--size 16] [--fps 30] [--auto SECONDS] [--audio] [--color source|green|amber|ice|mono|sunset]
   rice-studio live preview NAME             open a scene or conversion in the browser
   rice-studio live off                      back to the picture wallpaper of the preset in use
@@ -62,7 +62,11 @@ def live_cmd(argv):
         return 0
     cmd = argv[0]
     if cmd == "install":
-        live.install_plugin(); return 0
+        live.install_plugin()
+        if any(v.get("plugin") == live.PLUGIN_ID for v in live.current().values()):
+            print("The live wallpaper is in use: restart Plasma to load the update "
+                  "(systemctl --user restart plasma-plasmashell, or log out and back in).")
+        return 0
     if cmd == "off":
         live.back_to_picture(lambda m: print("  " + m)); return 0
     preview = cmd == "preview"
