@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import core, palettes, render
+from . import app_ascii, core, palettes, render
 
 APP_ID = "dev.rice.Studio"
 
@@ -923,6 +923,12 @@ class Window(Adw.ApplicationWindow):
         # schedule
         self.sched_page = Adw.PreferencesPage()
         self.stack.add_titled_with_icon(self.sched_page, "schedule", "Schedule", "alarm-symbolic")
+        # live ASCII wallpapers and the fastfetch configurator
+        app_ascii.install_css()
+        self.live_page = app_ascii.LivePage(self)
+        self.stack.add_titled_with_icon(self.live_page, "live", "Live wallpaper", "video-display-symbolic")
+        self.fetch_page = app_ascii.FetchPage(self)
+        self.stack.add_titled_with_icon(self.fetch_page, "fetch", "Fetch", "utilities-terminal-symbolic")
         self.stack.connect("notify::visible-child-name", lambda *_: self._on_tab())
 
         home = Adw.NavigationPage(title="Rice Studio", tag="home", child=tv)
@@ -987,6 +993,10 @@ class Window(Adw.ApplicationWindow):
             self.fill_restore()
         elif n == "schedule":
             self.fill_schedule()
+        elif n == "live":
+            self.live_page.fill()
+        elif n == "fetch":
+            self.fetch_page.fill()
 
     # ------------------------------------------------------------------ presets grid
     def refresh(self):

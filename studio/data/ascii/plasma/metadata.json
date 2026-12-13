@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [{ "Name": "Rice Studio" }],
+        "Category": "",
+        "Description": "Animated, reactive ASCII wallpapers from Rice Studio: scenes, converted pictures/videos, or a plain video",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "dev.rice.asciiwallpaper",
+        "License": "MIT",
+        "Name": "ASCII Live (Rice Studio)",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

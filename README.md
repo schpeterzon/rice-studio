@@ -16,7 +16,7 @@ Wallpapers · lock screens · colours · icons · panels & widgets · kitty · z
 ![CachyOS](https://img.shields.io/badge/CachyOS-supported-00aa88?logo=archlinux&logoColor=white)
 ![Bazzite](https://img.shields.io/badge/Bazzite-supported-8c5cff?logo=fedora&logoColor=white)
 
-[Rice Studio](#rice-studio) · [Looks](#the-four-looks) · [Wallpapers](#wallpapers) · [Terminal & prompt](#terminal--prompt) · [Install](#install) · [Layout](#repository-layout)
+[Rice Studio](#rice-studio) · [Looks](#the-four-looks) · [Wallpapers](#wallpapers) · [Live ASCII wallpapers](#live-ascii-wallpapers) · [Fetch](#fetch-animated-fastfetch-logos) · [Terminal & prompt](#terminal--prompt) · [Install](#install) · [Layout](#repository-layout)
 
 </div>
 
@@ -42,6 +42,8 @@ A native GTK4 / libadwaita app for KDE Plasma. Every **preset is a whole desktop
 | **Global themes** | Use any installed global theme (WhiteSur, Breeze, Fedora…) including its panel layout, e.g. WhiteSur's top bar with a global menu and a centred dock, shown in the preview before you apply. |
 | **Multi-monitor aware** | Ultrawide screens automatically get the 21:9 version of a wallpaper; per-screen overrides are one click. |
 | **CLI too** | `rice-studio apply Night`, `rice-studio snapshot "Gaming"`, `rice-studio restore`. |
+| **Live ASCII wallpapers** | Eight animated scenes that react to the pointer, clicks and sound, plus a converter that turns your pictures, GIFs and videos into ASCII. See [below](#live-ascii-wallpapers). |
+| **Fetch** | A fastfetch configurator: logo (shapes, text, pictures, the distro logo), colours, an animation, and the info lines' layout, icons and order. See [below](#fetch-animated-fastfetch-logos). |
 | **Icons, not emoji** | Prompts use Nerd Font icons (your distro logo: CachyOS/Arch, Fedora/Bazzite…, folder, git branch) with no emoji anywhere. |
 
 ### Editor
@@ -97,6 +99,55 @@ Every wallpaper ships in **3840×2160** and **3440×1440** (ultrawide), all gene
 
 **Detailed · Dot Orbit**: a halftone planet, orbit, wave ribbons and HUD labels on a dot grid
 <img src="docs/wallpapers/dot-orbit.jpg" alt="Dot Orbit" width="100%">
+
+---
+
+## Live ASCII wallpapers
+
+Animated wallpapers drawn entirely with characters, in the **Live wallpaper** tab. A small Plasma wallpaper plugin (installed the first time you use one) hosts them.
+
+| Scene | |
+|---|---|
+| **Eye** | Follows the pointer and blinks; the pupil narrows as the pointer comes close and widens with sound. Click to make it blink. |
+| **Valley** | Sunset mountains with parallax, clouds, swaying grass, and birds that scatter from the pointer. |
+| **Rain** | Falling characters that part around the pointer. |
+| **Plasma** | A colour field with waves spreading from the pointer and from clicks. |
+| **Warp** | A starfield flying toward the pointer; it speeds up when you move. |
+| **Tide** | A moonlit sea; the moon follows the pointer and clicks splash. |
+| **Ember** | Fire, and the pointer leaves flames behind. |
+| **Field** | A flow field that swirls around the pointer; clicks scatter it. |
+
+- **Reactive**: where the desktop is visible the scenes follow the pointer; when there's no pointer they drift on their own with a wandering "ghost" cursor. *React to sound* listens to the default audio input.
+- **Your pictures and videos**: *Convert…* turns a picture, GIF or video into an ASCII animation (ffmpeg does the decoding). It is stored as colours per character, so the wallpaper still draws the characters itself and keeps the pointer lens and click ripples. Colours: original, green terminal, amber, ice, monochrome or sunset.
+- **Ready-made ASCII videos**, such as the [ASCII Landscapes pack](https://macaroninoodle.itch.io/ascii-landscapes), play as they are with *Play a video as it is*: download the pack from itch.io, then choose one of its videos.
+- Every change saves a restore point first; *Undo* in the toast or *Switch back* returns to your picture wallpaper. Presets and restore points remember live wallpapers.
+- Try the scenes without installing anything: open `studio/data/ascii/engine/index.html` in a browser (keys 1–9 switch, M for the microphone).
+
+```text
+rice-studio live                      list scenes and conversions
+rice-studio live eye                  use a scene        (--screen 2 --size 16 --fps 30 --auto 300 --audio)
+rice-studio live ~/Videos/clip.mp4    play a video as it is
+rice-studio ascii convert clip.gif    convert to ASCII   (--cols 200 --fps 12 --seconds 10 --play)
+rice-studio live off                  back to the picture wallpaper
+```
+
+---
+
+## Fetch: animated fastfetch logos
+
+The **Fetch** tab builds your `~/.config/fastfetch/config.jsonc` with a live preview:
+
+- **Logo**: a built-in shape (orbit, eye, ring, sun, diamond, waves, mountain, rice bowl), any **text** in any font, a **picture** or animated **GIF**, or fastfetch's own distro logo. It can be drawn with blocks `▀▄█`, braille `⣿` (fine detail) or ASCII characters, with a two-colour gradient or its original colours.
+- **Animation**: decode, scan line, rain, glitch, typewriter, shimmer, colour wave, pulse, or a GIF's own frames. `rice-fetch` prints the info and animates the logo in place for a moment. Plain `fastfetch` shows the still logo.
+- **Info lines**: box `╭─╮`, tree `├─`, panel with dotted leaders, lines `│` or icons only. Every line can be switched on or off, reordered, and given its own Nerd Font icon and label; colours per line or one accent.
+- Your previous config is kept as `config.jsonc.before-rice-studio`. *Put my old config back* restores it. New terminals run `rice-fetch` once it is set up (from the zshrc).
+
+```text
+rice-fetch                            show it (animated)      --loop: until a key is pressed
+rice-studio fetch apply --logo text:HELLO --style braille --effect decode --layout panel
+rice-studio fetch apply --logo image:~/logo.gif --effect gif
+rice-studio fetch restore             your previous fastfetch config
+```
 
 ---
 
@@ -163,6 +214,7 @@ studio/install.sh
 - KDE Plasma 6 (Wayland or X11). Uses `kwriteconfig6`, `plasma-apply-*` and Qt's `qdbus` (`qdbus6` on Arch, `qdbus-qt6` on Fedora)
 - Python 3 with PyGObject, GTK 4 and libadwaita 1.7 or newer
 - kitty and a Nerd Font symbol font (`Symbols Nerd Font Mono`) for prompt icons
+- Live wallpapers, the converter and fetch logos: Qt WebEngine + Qt Multimedia (QML), Pillow and ffmpeg. `setup.sh` offers them, and image-based systems like Bazzite already have them
 
 ### Command line
 
@@ -173,6 +225,10 @@ rice-studio apply NAME [--no-layout] [--only=wallpaper,theme,terminal,shell,layo
 rice-studio snapshot NAME           save the current desktop as a preset
 rice-studio restore                 go back to the latest restore point
 rice-studio restore-points          list restore points
+rice-studio live …                  live ASCII wallpapers (rice-studio live help)
+rice-studio ascii convert FILE      picture / GIF / video → ASCII animation
+rice-studio fetch …                 fastfetch logo, animation and info lines
+rice-fetch                          fastfetch with the animated logo
 ```
 
 ### Try the terminal look without changing anything
@@ -215,7 +271,10 @@ Configs for tiling setups that use the same palettes and wallpapers, in [`wm/`](
 rice-studio/
 ├── studio/                 Rice Studio app (GTK4 / libadwaita, Python)
 │   ├── ricestudio/         core.py (presets, apply, snapshots) · render.py (previews) · app.py (UI)
+│   │                       live.py · asciiart.py · fetch.py · app_ascii.py (live wallpapers, converter, Fetch tab)
+│   ├── data/ascii/         engine/index.html (the ASCII wallpaper engine) · plasma/ (the wallpaper plugin)
 │   ├── bin/rice-studio     launcher + CLI
+│   ├── bin/rice-fetch      fastfetch with an animated logo
 │   └── install.sh          per-user app install (setup.sh calls this)
 ├── wallpapers/             day · night · neutral-moss · neutral-slate · extra · minimal · detailed
 ├── generators/             Python scripts that render every wallpaper

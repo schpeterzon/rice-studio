@@ -1,5 +1,5 @@
 """Cairo drawings: the multi-monitor desktop preview and the terminal preview."""
-import getpass, math, socket
+import getpass, json, math, os, socket
 import cairo
 import gi
 gi.require_version("Pango", "1.0")
@@ -122,7 +122,14 @@ def draw_desktop(cr, W, H, preset, screen_list=None, layout=None, dark_bg=True):
         else:
             cr.set_source_rgba(*hex2rgb(sc["view"]))
             cr.paint()
-            text(cr, "No wallpaper", x + w / 2, y + h / 2 - 8, max(8, h * 0.05), sc["window_fg"], align="center")
+            msg = "No wallpaper"
+            if choice and choice.startswith("live:"):
+                try:
+                    lc = json.loads(choice[5:])
+                    msg = "Live ASCII · " + (lc.get("Scene") if lc.get("Mode") == "scene" else os.path.basename(os.path.dirname(lc.get("Anim") or "")) or os.path.basename(lc.get("Video") or "video"))
+                except ValueError:
+                    pass
+            text(cr, msg, x + w / 2, y + h / 2 - 8, max(8, h * 0.05), sc["window_fg"], align="center")
         ks = k  # px per logical pixel
         # desktop widgets
         if layout:

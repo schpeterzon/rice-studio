@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <!-- scene: a built-in scene · anim: a converted picture/video (anim.js) · video: play a video file as is -->
+    <entry name="Mode" type="String"><default>scene</default></entry>
+    <entry name="Scene" type="String"><default>eye</default></entry>
+    <entry name="Anim" type="String"><default></default></entry>
+    <entry name="Video" type="String"><default></default></entry>
+    <entry name="Color" type="String"><default>source</default></entry>
+    <entry name="FontSize" type="Int"><default>16</default></entry>
+    <entry name="AutoCycle" type="Int"><default>0</default></entry>
+    <entry name="Fps" type="Int"><default>30</default></entry>
+    <entry name="Audio" type="Bool"><default>false</default></entry>
+  </group>
+</kcfg>

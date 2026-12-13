@@ -4,6 +4,7 @@
 #   ./setup.sh               app + what it needs
 #   ./setup.sh --shell       also zsh, plugins, starship, zoxide, atuin, fzf, eza, bat, fastfetch
 #   ./setup.sh --corners     also the KWin Rounded Corners effect (rounded windows, even without a title bar)
+#   ./setup.sh --no-ascii    skip the extras for live ASCII wallpapers, the converter and fetch logos
 #   ./setup.sh --yes         don't ask before installing packages
 #   ./setup.sh --no-app      only packages (used by install-scripts-only.sh)
 #   ./setup.sh --uninstall   remove the app (presets and restore points are kept)
@@ -13,15 +14,16 @@
 # Your desktop, terminal and shell settings are NOT changed. That only happens when you apply a preset.
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
-SHELL_TOOLS=0 YES=0 APP=1 CORNERS=0
+SHELL_TOOLS=0 YES=0 APP=1 CORNERS=0 ASCII=1
 for a in "$@"; do
   case $a in
     --shell) SHELL_TOOLS=1 ;;
     --corners) CORNERS=1 ;;
     --yes|-y) YES=1 ;;
     --no-app) APP=0 ;;
+    --no-ascii) ASCII=0 ;;
     --uninstall) exec "$SRC/studio/uninstall.sh" ;;
-    -h|--help) sed -n '2,14p' "$0" | grep -v '^set ' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | grep -v '^set ' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $a (see --help)"; exit 2 ;;
   esac
 done
@@ -58,33 +60,38 @@ case $PM in
     APP_PKGS=(python python-gobject python-cairo gtk4 libadwaita qt6-tools kconfig xdg-user-dirs kitty
               ttf-nerd-fonts-symbols-mono ttf-fira-code)
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search starship zoxide atuin fzf eza bat fastfetch)
+    ASCII_PKGS=(python-pillow ffmpeg qt6-webengine qt6-multimedia)
     INSTALL=(sudo pacman -S --needed)
     [[ $YES == 1 ]] && INSTALL+=(--noconfirm)
     is_installed() { pacman -Qq "$1" >/dev/null 2>&1; } ;;
   dnf)
     APP_PKGS=(python3-gobject python3-cairo gtk4 libadwaita qt6-qttools kf6-kconfig xdg-user-dirs kitty fira-code-fonts)
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting fzf zoxide bat fastfetch)
+    ASCII_PKGS=(python3-pillow ffmpeg-free qt6-qtwebengine qt6-qtmultimedia)
     INSTALL=(sudo dnf install)
     [[ $YES == 1 ]] && INSTALL+=(-y)
     is_installed() { rpm -q "$1" >/dev/null 2>&1; } ;;
   apt)
     APP_PKGS=(python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 qdbus-qt6 xdg-user-dirs kitty fonts-firacode)
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting fzf zoxide bat)
+    ASCII_PKGS=(python3-pil ffmpeg qml6-module-qtwebengine qml6-module-qtmultimedia)
     INSTALL=(sudo apt-get install)
     [[ $YES == 1 ]] && INSTALL+=(-y)
     is_installed() { dpkg -s "$1" >/dev/null 2>&1; } ;;
   zypper)
     APP_PKGS=(python3-gobject python3-gobject-cairo typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 qt6-tools-qdbus kitty fira-code-fonts)
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting fzf zoxide bat starship eza)
+    ASCII_PKGS=(python3-Pillow qt6-webengine-imports qt6-multimedia-imports)
     INSTALL=(sudo zypper install)
     [[ $YES == 1 ]] && INSTALL+=(-y)
     is_installed() { rpm -q "$1" >/dev/null 2>&1; } ;;
   ostree)
-    # Image-based (Bazzite, Kinoite, Aurora): GTK/libadwaita/kitty ship with the image; CLI tools come from Homebrew.
-    APP_PKGS=()
+    # Image-based (Bazzite, Kinoite, Aurora): GTK/libadwaita/kitty, Pillow, ffmpeg and Qt WebEngine ship with the image;
+    # CLI tools come from Homebrew.
+    APP_PKGS=() ASCII_PKGS=()
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search starship zoxide atuin fzf eza bat)
     is_installed() { return 0; } ;;
-  *) APP_PKGS=(); SH_PKGS=(); is_installed() { return 0; } ;;
+  *) APP_PKGS=(); SH_PKGS=(); ASCII_PKGS=(); is_installed() { return 0; } ;;
 esac
 
 install_pkgs() {  # $1 = label, rest = packages
@@ -117,6 +124,11 @@ brew_shell_tools() {
 if [[ $APP == 1 && ${#APP_PKGS[@]} -gt 0 ]]; then
   step "App dependencies"
   install_pkgs "app dependencies" "${APP_PKGS[@]}"
+fi
+
+if [[ $APP == 1 && $ASCII == 1 && ${#ASCII_PKGS[@]} -gt 0 ]]; then
+  step "Live ASCII wallpapers, picture/video converter and fetch logos"
+  install_pkgs "ASCII extras" "${ASCII_PKGS[@]}"
 fi
 
 if [[ $SHELL_TOOLS == 1 ]]; then
@@ -184,6 +196,9 @@ PY
   done
   if have qdbus-qt6 || have qdbus6 || [[ -x /usr/lib/qt6/bin/qdbus ]]; then ok "qdbus"; else warn "qdbus (Qt 6) not found"; fi
   fc-list : family 2>/dev/null | grep -i 'Symbols Nerd Font' >/dev/null && ok "Nerd Font symbols" || warn "Symbols Nerd Font not found, prompt icons will show as boxes"
+  "$PY" -c "import PIL" 2>/dev/null && ok "Pillow (text and picture logos)" || warn "Pillow missing: text/picture logos for fastfetch won't work"
+  have ffmpeg && ok "ffmpeg (video conversion)" || warn "ffmpeg missing: videos can't be converted to ASCII (pictures and GIFs still can)"
+  ls /usr/lib{,64}/qt6/qml/QtWebEngine >/dev/null 2>&1 && ok "Qt WebEngine (live wallpapers)" || warn "Qt WebEngine (QML) not found: live ASCII wallpapers need it"
 
   step "Installing Rice Studio"
   "$SRC/studio/install.sh"

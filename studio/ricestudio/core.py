@@ -175,6 +175,13 @@ def resolve_wallpaper(choice, screen=None, lock=False):
     """choice = library id or 'file:/path'. Picks the ultrawide variant for wide screens."""
     if not choice:
         return None
+    if choice.startswith("live:"):   # live ASCII wallpaper: a converted picture has a thumbnail
+        try:
+            anim = json.loads(choice[5:]).get("Anim")
+        except ValueError:
+            return None
+        t = Path(anim).parent / "thumb.png" if anim else None
+        return str(t) if t and t.exists() else None
     lib = {i["id"]: i for i in wallpaper_library()}
     if choice in lib:
         it = lib[choice]
@@ -417,6 +424,13 @@ def current_wallpapers():
             out[int(k)] = v.replace("file://", "")
     except Exception:
         pass
+    try:   # screens showing a live ASCII wallpaper are recorded as such, so restore points bring it back
+        from . import live
+        for i, e in live.current().items():
+            if e.get("plugin") == live.PLUGIN_ID:
+                out[i] = live.choice_for({k: e[k] for k in ("Mode", "Scene", "Anim", "Video") if e.get(k)})
+    except Exception:
+        pass
     return out
 
 def current_lockscreen():
@@ -654,8 +668,9 @@ def capture_current(name, dest_root=PRESETS, description=""):
     data = default_preset(name)
     data["description"] = description
     data["desktop"].update(th)
-    data["desktop"]["wallpaper"] = {"all": "file:" + first if first else None,
-                                    "screens": {str(k): "file:" + v for k, v in walls.items()}}
+    choice = lambda v: v if v.startswith("live:") else "file:" + v
+    data["desktop"]["wallpaper"] = {"all": choice(first) if first else None,
+                                    "screens": {str(k): choice(v) for k, v in walls.items()}}
     lock = current_lockscreen()
     data["desktop"]["lockscreen"] = "file:" + lock if lock else None
     data["terminal"]["mode"] = "raw"
@@ -872,9 +887,12 @@ def apply_layout(preset, log):
 def apply_wallpapers(d, log):
     scr = screens()
     w = d.get("wallpaper", {})
-    mapping = {}
+    mapping, live_map = {}, {}
     for s in scr:
         choice = w.get("screens", {}).get(str(s["i"])) or w.get("all")
+        if choice and choice.startswith("live:"):
+            live_map[s["i"]] = json.loads(choice[5:])
+            continue
         path = resolve_wallpaper(choice, s)
         if path and Path(path).exists():
             mapping[s["i"]] = path
@@ -885,6 +903,12 @@ def apply_wallpapers(d, log):
               " d.writeConfig('Image', p); d.writeConfig('FillMode', 2); }")
         plasma_js(js)
         log(f"Wallpaper set on {len(mapping)} screen(s)")
+    if live_map:
+        from . import live
+        for i, cfg in live_map.items():
+            full = live.config_for("scene", "eye")
+            full.update(cfg)
+            live.set_wallpaper(full, screen=i, log=log, restore_point=False)
     lock = resolve_wallpaper(d.get("lockscreen"), lock=True)
     if lock and Path(lock).exists():
         grp = ["Greeter", "Wallpaper", "org.kde.image", "General"]

@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASCII live wallpapers</title>
+<style>
+html,body{margin:0;background:#000;overflow:hidden}
+#stage{position:fixed;inset:0;background:#000;overflow:hidden;cursor:crosshair}
+#stage.idle{cursor:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100% - 32px);font:12px/1 ui-monospace,"DejaVu Sans Mono",monospace;color:#bbb;background:rgba(8,8,12,.78);border:1px solid #2a2a30;border-radius:10px;padding:5px;transition:opacity .5s;backdrop-filter:blur(6px)}
+#hud button{font:inherit;color:#aaa;background:transparent;border:1px solid transparent;border-radius:6px;padding:6px 9px;cursor:pointer}
+#hud button:hover{color:#fff;border-color:#444}
+#hud button.on{color:#000;background:#e6e6e6}
+#hud .sep{width:1px;height:18px;background:#333;margin:0 2px}
+#hud.hide{opacity:0;pointer-events:none}
+#tip{position:absolute;top:12px;left:50%;transform:translateX(-50%);font:12px ui-monospace,monospace;color:#999;white-space:nowrap;transition:opacity .6s;pointer-events:none;text-shadow:0 0 6px #000}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="tip">move the mouse · click for ripples · 1–9 switch · M mic · H hide</div>
+  <div id="hud"></div>
+</div>
+<script>
+// ---------- setup ----------
+const stage = document.getElementById('stage'), cv = document.getElementById('c');
+const ctx = cv.getContext('2d', { alpha: false });
+const P = new URLSearchParams(location.search);
+let FS = +P.get('size') || 14;
+let W, H, cols, rows, cw, ch, AR, N, chars, lvl, order;
+let now = 0;
+
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const cc = s => s.charCodeAt(0);
+const strs = []; const S = c => strs[c] || (strs[c] = String.fromCharCode(c));
+const RAMP = [..." .:-=+*#%@"].map(cc);
+const rc = v => RAMP[clamp((v * RAMP.length) | 0, 0, RAMP.length - 1)];
+const DC = [cc('-'), cc('\\'), cc('|'), cc('/')];
+function dirChar(dx, dy) { let a = Math.atan2(dy, dx); if (a < 0) a += Math.PI; return DC[Math.round(a / (Math.PI / 4)) % 4]; }
+function put(x, y, c, l) { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= cols || y >= rows) return; const i = y * cols + x; if (l > lvl[i]) { lvl[i] = l; chars[i] = c; } }
+function set(x, y, c, l) { if (x < 0 || y < 0 || x >= cols || y >= rows) return; const i = y * cols + x; lvl[i] = l; chars[i] = c; }
+function palette(stops, n) {
+  const out = [null];
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1) * (stops.length - 1), k = Math.min(stops.length - 2, Math.floor(t)), f = t - k, a = stops[k], b = stops[k + 1];
+    out.push(`rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * f)).join(',')})`);
+  }
+  return out;
+}
+function mk(o) { o.n = o.pal.length - 1; o.lv = v => 1 + clamp((v * o.n) | 0, 0, o.n - 1); return o; }
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  W = stage.clientWidth; H = stage.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `${FS}px ui-monospace,"DejaVu Sans Mono",Menlo,Consolas,monospace`;
+  ctx.textBaseline = 'top';
+  cw = ctx.measureText('M').width; ch = Math.round(FS * 1.18);
+  cols = Math.ceil(W / cw); rows = Math.ceil(H / ch); AR = ch / cw; N = cols * rows;
+  chars = new Uint16Array(N); lvl = new Uint8Array(N); order = new Int32Array(N);
+  if (M.last < 0) { M.x = M.tx = cols / 2; M.y = M.ty = rows / 2; }
+  for (const s of scenes) s.ready = false;
+}
+
+// ---------- input ----------
+const M = { x: 0, y: 0, tx: 0, ty: 0, speed: 0, last: -1 };
+const ripples = [];
+function click(x, y) { ripples.push({ x, y, t: now }); const s = scenes[cur]; if (s.ready && s.click) s.click(x, y); }
+stage.addEventListener('pointermove', e => { const r = stage.getBoundingClientRect(); M.tx = (e.clientX - r.left) / cw; M.ty = (e.clientY - r.top) / ch; M.last = now; wake(); });
+stage.addEventListener('pointerdown', e => { if (e.target.closest('#hud')) return; const r = stage.getBoundingClientRect(); click((e.clientX - r.left) / cw, (e.clientY - r.top) / ch); });
+
+// ---------- audio (optional, music/mic reactive) ----------
+let A = 0, analyser = null, fbuf, stream, actx;
+async function toggleMic() {
+  if (analyser) { stream.getTracks().forEach(t => t.stop()); actx.close(); analyser = null; flash('mic off'); refreshHud(); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    actx = new AudioContext(); actx.resume(); analyser = actx.createAnalyser(); analyser.fftSize = 512;
+    actx.createMediaStreamSource(stream).connect(analyser); fbuf = new Uint8Array(analyser.frequencyBinCount);
+    flash('reacting to audio input');
+  } catch (e) { flash('audio input unavailable'); }
+  refreshHud();
+}
+function readAudio() {
+  if (!analyser) { A *= 0.92; return; }
+  analyser.getByteFrequencyData(fbuf); let s = 0; for (let i = 1; i < 24; i++) s += fbuf[i];
+  A += (clamp(s / (23 * 255) * 1.7) - A) * 0.3;
+}
+
+// ---------- scenes ----------
+const scenes = [
+mk({ name: 'Rain', bg: '#010604', pal: palette([[0, 30, 12], [0, 120, 50], [60, 230, 120], [230, 255, 235]], 14),
+  init() { this.g = new Uint16Array(N); for (let i = 0; i < N; i++) this.g[i] = 33 + Math.random() * 94 | 0; this.d = []; for (let c = 0; c < cols; c++) this.d.push(this.drop(true)); },
+  drop(first) { return { y: first ? Math.random() * rows * 1.5 - rows * .5 : -Math.random() * rows * .4, v: 7 + Math.random() * 22, len: 6 + Math.random() * rows * .5 | 0 }; },
+  click(x, y) { for (let c = Math.max(0, x - 14 | 0); c < Math.min(cols, x + 14); c++) { const d = this.d[c]; d.y = y + Math.random() * 3; d.v = 20 + Math.random() * 25; } },
+  step(t, dt) {
+    const g = this.g; for (let k = 0; k < N / 30; k++) g[Math.random() * N | 0] = 33 + Math.random() * 94 | 0;
+    const sp = 1 + A * 2.5, Rr = 16;
+    for (let c = 0; c < cols; c++) {
+      const d = this.d[c]; d.y += d.v * dt * sp; if (d.y - d.len > rows) this.d[c] = this.drop(false);
+      const hy = Math.floor(d.y);
+      for (let k = 0; k < d.len; k++) {
+        const r = hy - k; if (r < 0) break; if (r >= rows) continue;
+        const dx = c - M.x, dy = (r - M.y) * AR, dist = Math.hypot(dx, dy); let x = c, boost = 0;
+        if (dist < Rr) { const f = 1 - dist / Rr; x = c + (dx >= 0 ? 1 : -1) * f * f * 9; boost = f * .35; }
+        const v = k === 0 ? 1 : (1 - k / d.len) * .8 + boost;
+        put(x, r, k === 0 ? (33 + Math.random() * 94 | 0) : g[r * cols + c], this.lv(v));
+      }
+    }
+  } }),
+
+mk({ name: 'Plasma', bg: '#06010c', pal: palette([[30, 5, 60], [110, 25, 150], [235, 60, 140], [255, 165, 80], [255, 245, 205]], 16),
+  init() {},
+  step(t) {
+    const mx = M.x, my = M.y, rp = ripples.filter(r => now - r.t < 3), amp = 1.1 + A * 2.5;
+    for (let y = 0; y < rows; y++) {
+      const sy = Math.sin(y * .16 - t * .6);
+      for (let x = 0; x < cols; x++) {
+        const dx = x - mx, dy = (y - my) * AR, d = Math.sqrt(dx * dx + dy * dy);
+        let v = Math.sin(x * .06 + t * .9) + sy + Math.sin(x * .035 + y * .09 + t * .45) + Math.sin(d * .2 - t * 3.2) * Math.exp(-d * .025) * amp;
+        for (const r of rp) { const ex = x - r.x, ey = (y - r.y) * AR, e = Math.sqrt(ex * ex + ey * ey), age = now - r.t, w = e - age * 45; v += 2.6 * Math.exp(-age * 1.1) * Math.exp(-w * w / 40); }
+        v = (v + 3.2) / 7.4; if (v < .12) continue;
+        const i = y * cols + x; lvl[i] = this.lv(v); chars[i] = rc(v);
+      }
+    }
+  } }),
+
+mk({ name: 'Warp', bg: '#000004', pal: palette([[15, 15, 50], [60, 80, 190], [150, 190, 255], [255, 255, 255]], 12),
+  init() { this.s = []; for (let i = 0; i < 700; i++) this.s.push(this.ns(Math.random())); this.boost = 0; },
+  ns(z) { return { x: (Math.random() * 2 - 1) * 1.6, y: (Math.random() * 2 - 1) * 1.6, z: Math.max(.05, z) }; },
+  click() { this.boost = 4; },
+  step(t, dt) {
+    this.boost *= Math.pow(.25, dt);
+    const sp = (.18 + A * 1.4 + Math.min(M.speed * .004, .8) + this.boost * .5) * dt;
+    const cx = M.x, cy = M.y, kx = cols * .2, ky = kx / AR;
+    for (const s of this.s) {
+      const pz = s.z; s.z -= sp;
+      if (s.z <= .03) { Object.assign(s, this.ns(1)); continue; }
+      const X = cx + s.x / s.z * kx, Y = cy + s.y / s.z * ky;
+      if (X < -5 || X > cols + 5 || Y < -5 || Y > rows + 5) { Object.assign(s, this.ns(1)); continue; }
+      const X0 = cx + s.x / pz * kx, Y0 = cy + s.y / pz * ky, b = clamp(1.15 - s.z);
+      const ddx = X - X0, ddy = Y - Y0, steps = Math.min(14, Math.ceil(Math.max(Math.abs(ddx), Math.abs(ddy))));
+      if (steps > 1) { const c = dirChar(ddx, ddy * AR); for (let k = 1; k < steps; k++) { const f = k / steps; put(X0 + ddx * f, Y0 + ddy * f, c, this.lv(b * f * .7)); } }
+      put(X, Y, cc(s.z < .2 ? '@' : s.z < .4 ? '*' : s.z < .7 ? '+' : '.'), this.lv(b));
+    }
+  } }),
+
+mk({ name: 'Tide', bg: '#01030b', pal: palette([[5, 12, 35], [15, 45, 95], [45, 115, 175], [160, 215, 240], [255, 252, 235]], 14),
+  init() {
+    this.hz = Math.floor(rows * .6); this.st = [];
+    for (let i = 0; i < cols * this.hz / 40; i++) this.st.push({ x: Math.random() * cols | 0, y: Math.random() * (this.hz - 4) | 0, f: .5 + Math.random() * 2, p: Math.random() * 7 });
+    const ph = [Math.random() * 9, Math.random() * 9, Math.random() * 9]; this.ri = new Float32Array(cols);
+    for (let x = 0; x < cols; x++) this.ri[x] = Math.max(0, (Math.sin(x * .045 + ph[0]) * .5 + Math.sin(x * .11 + ph[1]) * .3 + Math.sin(x * .023 + ph[2]) * .6 + .4) * rows * .09);
+  },
+  step(t) {
+    const hz = this.hz, mx = M.x, my = clamp(M.y, 4, hz - 6);
+    for (const s of this.st) { const b = .5 + .5 * Math.sin(t * s.f + s.p); if (b < .35) continue; put(s.x, s.y, cc(b > .92 ? '*' : b > .7 ? '+' : '.'), this.lv(b * .45)); }
+    const Rm = 5.5, ry = Math.ceil(Rm / AR), rx = Math.ceil(Rm);
+    for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) {
+      const d = Math.hypot(dx, dy * AR) / Rm; if (d > 1) continue;
+      const sh = .78 + .22 * Math.sin((dx + 3) * 1.3) * Math.sin((dy + 2) * 2.1);
+      put(mx + dx, my + dy, rc(clamp(1.05 - d * .35) * sh), this.lv(.75 + .25 * (1 - d)));
+    }
+    for (let x = 0; x < cols; x++) {
+      const h = Math.round(this.ri[x]); if (h < 1) continue;
+      const sl = this.ri[Math.min(cols - 1, x + 1)] - this.ri[Math.max(0, x - 1)];
+      set(x, hz - h, cc(sl > .6 ? '/' : sl < -.6 ? '\\' : '^'), 3);
+      for (let y = hz - h + 1; y < hz; y++) set(x, y, cc(':'), 1);
+    }
+    const rp = ripples.filter(r => now - r.t < 4 && r.y > hz);
+    for (let y = hz; y < rows; y++) {
+      const dep = (y - hz) / (rows - hz), sc = .3 + dep * 1.2, wid = 1.5 + dep * 9;
+      for (let x = 0; x < cols; x++) {
+        let w = Math.sin(x * .14 / sc + t * 1.3 + y * .8) + .6 * Math.sin(x * .05 / sc - t * .7 + y * .35) + .4 * Math.sin((x + y * 3) * .2 / sc + t * 2.1);
+        for (const r of rp) { const ex = x - r.x, ey = (y - r.y) * AR, e = Math.sqrt(ex * ex + ey * ey), age = now - r.t, ring = e - age * 14; w += 2.2 * Math.exp(-age * .8) * Math.exp(-ring * ring / 18) * Math.cos(ring * .9); }
+        w *= 1 + A * .8;
+        const ox = x - mx, refl = Math.exp(-ox * ox / (2 * wid * wid)) * (.55 + .45 * Math.sin(x * 1.7 + y * 2.3 + t * 4));
+        const b = .08 + dep * .12 + .14 * Math.max(0, w) + refl * .75 * (w > -.4 ? 1 : .35);
+        if (b < .1) continue;
+        set(x, y, cc(w > 1.5 ? '*' : w > .9 ? '^' : w > .2 ? '~' : w > -.5 ? '-' : '.'), this.lv(b));
+      }
+    }
+  } }),
+
+mk({ name: 'Ember', bg: '#070100', pal: palette([[40, 2, 0], [150, 20, 0], [235, 85, 5], [255, 185, 40], [255, 250, 215]], 16),
+  init() { this.h = new Float32Array(N); this.burst = null; },
+  click(x, y) { this.burst = { x, y, t: now }; },
+  stamp(cx, cy, R, s) {
+    const h = this.h, ry = Math.ceil(R / AR);
+    for (let y = Math.floor(cy) - ry; y <= cy + ry; y++) for (let x = Math.floor(cx - R); x <= cx + R; x++) {
+      if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+      const d = Math.hypot(x - cx, (y - cy) * AR) / R; if (d < 1) { const i = y * cols + x; h[i] = Math.max(h[i], s * (1 - d * d)); }
+    }
+  },
+  step(t) {
+    const h = this.h, base = .62 + A * .45, dec = 2.4 / rows / (1 + A * .8);
+    for (let x = 0; x < cols; x++) h[(rows - 1) * cols + x] = clamp(base + (Math.random() - .5) * .5 + .18 * Math.sin(x * .07 + t * 1.7));
+    this.stamp(M.x, M.y, 3.2 + A * 3, 1);
+    if (this.burst && now - this.burst.t < .5) this.stamp(this.burst.x, this.burst.y, 10 * (1 - (now - this.burst.t) / .5) + 2, 1.3);
+    for (let y = 0; y < rows - 1; y++) {
+      const row = y * cols, below = row + cols;
+      for (let x = 0; x < cols; x++) { const r = Math.random(); let nx = x + ((r * 3) | 0) - 1; if (nx < 0) nx = 0; else if (nx >= cols) nx = cols - 1; h[row + nx] = Math.max(0, h[below + x] - r * dec * 2); }
+    }
+    for (let i = 0; i < N; i++) { const v = h[i]; if (v < .06) continue; lvl[i] = this.lv(v); chars[i] = rc(v); }
+  } }),
+
+mk({ name: 'Field', bg: '#000708', pal: palette([[0, 30, 35], [0, 95, 95], [30, 195, 160], [190, 255, 130]], 12),
+  init() { this.tr = new Float32Array(N); this.dc = new Uint16Array(N); this.p = []; const np = Math.min(2600, N / 6 | 0); for (let i = 0; i < np; i++) this.p.push(this.np()); },
+  np() { return { x: Math.random() * cols, y: Math.random() * rows, vx: 0, vy: 0 }; },
+  click(x, y) { for (const p of this.p) { const dx = p.x - x, dy = (p.y - y) * AR, d = Math.hypot(dx, dy) + .01; if (d < 20) { const f = (1 - d / 20) * 60; p.vx += dx / d * f; p.vy += dy / d * f; } } },
+  step(t, dt) {
+    const tr = this.tr, dc = this.dc, dec = Math.pow(.04, dt), damp = Math.pow(.05, dt);
+    for (let i = 0; i < N; i++) tr[i] *= dec;
+    const sp = 7 + A * 30, Rv = 18, cx = cols * .5, cy = rows * .5;
+    for (const p of this.p) {
+      const a = (Math.sin(p.x * .045 + t * .15) + Math.sin(p.y * .11 - t * .11) + Math.sin(p.x * .02 - p.y * .05 + t * .07) + Math.sin(Math.hypot(p.x - cx, (p.y - cy) * AR) * .04 - t * .2)) * 1.4;
+      let vx = Math.cos(a), vy = Math.sin(a);
+      const dx = p.x - M.x, dy = (p.y - M.y) * AR, d = Math.hypot(dx, dy) + .01;
+      if (d < Rv) { const f = (1 - d / Rv) * 3.5; vx += -dy / d * f - dx / d * f * .25; vy += dx / d * f - dy / d * f * .25; }
+      const ux = vx * sp + p.vx, uy = vy * sp + p.vy;
+      p.x += ux * dt; p.y += uy * dt / AR; p.vx *= damp; p.vy *= damp;
+      if (p.x < 0 || p.y < 0 || p.x >= cols || p.y >= rows || Math.random() < dt * .15) { Object.assign(p, this.np()); continue; }
+      const i = (p.y | 0) * cols + (p.x | 0); tr[i] = 1; dc[i] = dirChar(ux, uy);
+    }
+    for (let i = 0; i < N; i++) { const v = tr[i]; if (v < .05) continue; lvl[i] = this.lv(v); chars[i] = dc[i]; }
+  } }),
+
+(() => {
+  const G = 10, I = 12;
+  const gp = palette([[22, 22, 28], [120, 118, 126], [238, 234, 226]], G), ip = palette([[8, 35, 42], [0, 135, 140], [110, 220, 170], [255, 214, 110]], I);
+  const gl = v => 1 + clamp((v * G) | 0, 0, G - 1), il = v => G + 1 + clamp((v * I) | 0, 0, I - 1);
+  return mk({ name: 'Eye', bg: '#030304', pal: [null, ...gp.slice(1), ...ip.slice(1)],
+    init() { this.next = now + 1.5; this.bt = -9; this.ix = 0; this.iy = 0; },
+    click() { this.bt = now; this.next = now + 2 + Math.random() * 4; },
+    step(t, dt) {
+      const cx = cols / 2, cy = rows / 2;
+      const a = Math.min(cols * .4, rows * AR * .3 / .46), b = a * .46, ri = b * .8;
+      // blink: close fast, open a bit slower; sometimes a double blink
+      if (now > this.next) { this.bt = now; this.next = now + (Math.random() < .2 ? .4 : 2 + Math.random() * 5); }
+      const p = (now - this.bt) / .28;
+      let o = p < 0 || p > 1 ? 1 : p < .4 ? 1 - p / .4 : (p - .4) / .6; o = o * o * (3 - 2 * o);
+      const open = o * (1 + clamp(M.speed * .002, 0, .12));      // widens when the pointer moves fast
+      // gaze follows the pointer
+      const gx = M.x - cx, gy = (M.y - cy) * AR, gd = Math.hypot(gx, gy);
+      const tx = clamp(gx * .3, -(a - ri * 1.1), a - ri * 1.1), ty = clamp(gy * .3, -b * .3, b * .3);
+      const kk = Math.min(1, dt * 14); this.ix += (tx - this.ix) * kk; this.iy += (ty - this.iy) * kk;
+      const rp = ri * (.26 + .22 * clamp(gd / (a * 2.5)) + A * .3);   // pupil: narrow when close, wide with sound
+      const topAt = u => -b * Math.pow(Math.max(0, 1 - u * u), .8) * open, botAt = u => b * .8 * Math.pow(Math.max(0, 1 - u * u), .8) * open;
+      for (let y = 0; y < rows; y++) {
+        const py = (y - cy) * AR;
+        for (let x = 0; x < cols; x++) {
+          const px = x - cx, u = px / a;
+          if (Math.abs(u) < 1) {
+            const top = topAt(u), bot = botAt(u);
+            if (py > top && py < bot) {
+              const dx = px - this.ix, dy = py - this.iy, d = Math.hypot(dx, dy), shade = clamp((py - top) / (b * .4));
+              if (d < rp) {
+                if (Math.hypot(dx + rp * .35, dy + rp * .35) < rp * .3) set(x, y, cc('@'), gl(1));
+                else if (d > rp * .82) set(x, y, cc('.'), il(.05));
+              } else if (d < ri) {
+                const th = Math.atan2(dy, dx), st = .5 + .5 * Math.sin(th * 23 + Math.sin(th * 7) * 2), r = (d - rp) / (ri - rp);
+                let v = (.3 + .4 * st * (1 - r * .4) + .25 * (1 - r) - (r > .86 ? .4 : 0)) * (.5 + .5 * shade) + A * .2;
+                set(x, y, rc(clamp(v) * .9 + .1), il(v));
+              } else {
+                const v = (.22 + .5 * (1 - u * u)) * (.3 + .7 * shade) - (d < ri * 1.1 ? .12 : 0);
+                set(x, y, rc(clamp(v) * .45 + .1), gl(v));
+              }
+              continue;
+            }
+          }
+          const r = Math.hypot(px, py) / a, v = .5 + .5 * Math.sin(r * 9 - t * 1.4);   // faint pulsing rings
+          if (v > .88 && r > 1.05) set(x, y, cc(r < 1.6 ? ':' : '.'), gl(.08 + A * .2));
+        }
+      }
+      // lids and lashes
+      for (let x = 0; x < cols; x++) {
+        const u = (x - cx) / a; if (Math.abs(u) >= 1) continue;
+        const top = topAt(u), bot = botAt(u), sT = topAt(u + .5 / a) - topAt(u - .5 / a), sB = botAt(u + .5 / a) - botAt(u - .5 / a);
+        const yt = Math.round(cy + top / AR - .5), yb = Math.round(cy + bot / AR + .5);
+        set(x, yt, dirChar(1, sT), gl(.95));
+        set(x, yb, dirChar(1, sB), gl(.55));
+        if (x % 4 === 0 && Math.abs(u) < .85) {
+          const dy0 = open > .25 ? -1 : 1, dx0 = u * 1.3, n = Math.hypot(dx0, dy0), ux = dx0 / n, uy = dy0 / n;
+          const len = AR * (.9 + 1.4 * (1 - u * u)), c = dirChar(ux, uy);
+          for (let s = AR * .6; s < len; s += .6) put(x + ux * s, yt + uy * s / AR, c, gl(.8));
+        }
+      }
+    } });
+})(),
+
+mk({ name: 'Valley', bg: '#07040f', pal: palette([[22, 10, 42], [72, 30, 92], [176, 58, 112], [248, 138, 92], [255, 226, 166]], 16),
+  init() {
+    this.layers = [0, 1, 2, 3].map(k => ({ ph: [Math.random() * 9, Math.random() * 9, Math.random() * 9], base: .5 + k * .1, amp: .17 - k * .025, depth: .15 + k * .32, k }));
+    this.birds = []; this.nextBird = now + 2;
+  },
+  click(x, y) { for (let i = 0; i < 7; i++) this.birds.push({ x: x + Math.random() * 4 - 2, y: y + Math.random() * 2 - 1, v: (Math.random() < .5 ? -1 : 1) * (8 + Math.random() * 8), vy: -2 - Math.random() * 3, p: Math.random() * 6 }); },
+  ridge(L, x) { const p = L.ph; return L.base - L.amp * (Math.sin(x * .021 + p[0]) * .55 + Math.sin(x * .057 + p[1]) * .3 + Math.sin(x * .13 + p[2]) * .15); },
+  step(t, dt) {
+    const px = M.x / cols - .5, py = M.y / rows - .5;
+    const sunX = cols * (.5 - px * .06), sunY = rows * (.33 + .03 * Math.sin(t * .05)) - py * rows * .03, Rs = Math.min(cols, rows * AR) * .07;
+    for (let y = 0; y < rows * .8; y++) {
+      const g = y / rows;
+      for (let x = 0; x < cols; x++) {
+        const h = ((x * 73856093) ^ (y * 19349663)) >>> 0, r = (h % 1000) / 1000;
+        const ds = Math.hypot(x - sunX, (y - sunY) * AR);
+        if (ds < Rs) { set(x, y, rc(1 - ds / Rs * .35), this.lv(.92 + A * .08)); continue; }
+        const halo = Math.max(0, 1 - ds / (Rs * 3.2));
+        const cl = Math.sin(x * .035 + t * .12 + y * .45) + .6 * Math.sin(x * .085 - t * .08 + y * .9);
+        if (g < .5 && cl > 1.15) { set(x, y, cc(cl > 1.4 ? '=' : '~'), this.lv(.28 + g * .4 + halo * .3)); continue; }
+        const v = .08 + g * .5 + halo * .35;
+        if (r < v * .5) set(x, y, cc(v > .45 ? ':' : '.'), this.lv(v * .62));
+      }
+    }
+    for (const L of this.layers) {
+      const sx = px * L.depth * 40, sy = py * L.depth * 3, lev = this.lv(.6 - L.k * .14), tex = cc('.:+#'[L.k]);
+      for (let x = 0; x < cols; x++) {
+        const top = Math.round(this.ridge(L, x + sx) * rows + sy), sl = this.ridge(L, x + sx + 1) - this.ridge(L, x + sx - 1);
+        set(x, top, cc(sl < -.004 ? '/' : sl > .004 ? '\\' : '^'), Math.min(this.n, lev + 2));
+        for (let y = Math.max(0, top + 1); y < rows; y++) set(x, y, ((x * 31 + y * 17) % (5 - L.k)) ? 32 : tex, lev);
+      }
+    }
+    const wind = Math.sin(t * .7) * .6 + clamp(M.speed * .01, 0, 1.5) + A * 2;
+    for (let x = 0; x < cols; x++) {
+      const hgt = 1 + ((x * 7) % 3);
+      for (let k = 0; k < hgt; k++) { const a = Math.sin(x * .3 + t * 2.2) * .5 + wind * (k + 1) * .35; set(x + Math.round(a * k * .5), rows - 1 - k, dirChar(a, -1), this.lv(.35 + k * .05)); }
+    }
+    if (now > this.nextBird) { this.nextBird = now + 3 + Math.random() * 6; const n = 1 + Math.random() * 4 | 0, y0 = rows * (.12 + Math.random() * .25); for (let i = 0; i < n; i++) this.birds.push({ x: -2 - i * 2, y: y0 + i * .6, v: 7 + Math.random() * 3, vy: 0, p: Math.random() * 6 }); }
+    this.birds = this.birds.filter(b => b.x > -10 && b.x < cols + 10 && b.y > -5);
+    for (const b of this.birds) {
+      const dx = b.x - M.x, dy = (b.y - M.y) * AR, d = Math.hypot(dx, dy);
+      if (d < 10) { b.vy -= (10 - d) * dt * 2; b.v += Math.sign(dx || 1) * (10 - d) * dt; }
+      b.x += b.v * dt; b.y += b.vy * dt; b.vy *= Math.pow(.3, dt);
+      set(Math.round(b.x), Math.round(b.y), cc(Math.sin(t * 9 + b.p) > 0 ? 'v' : '-'), this.lv(.15));
+    }
+  } }),
+];
+
+// ---------- converted pictures / videos (made by `rice-studio ascii convert`) ----------
+const ANIM_SRC = P.get('anim') || (Object.keys(window.RICE_ASCII || {}).length ? 'embedded' : '');
+const TINTS = { green: [[0, 40, 15], [40, 200, 90], [210, 255, 220]], amber: [[40, 15, 0], [230, 140, 20], [255, 235, 180]],
+  ice: [[5, 20, 45], [70, 150, 230], [230, 245, 255]], mono: [[30, 30, 30], [150, 150, 150], [250, 250, 250]], sunset: [[40, 5, 60], [230, 70, 110], [255, 220, 140]] };
+const key12 = (r, g, b) => ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+if (ANIM_SRC) {
+  const tint = TINTS[P.get('color')] || null;
+  const lut = tint ? Array.from({ length: 256 }, (_, i) => { const t = i / 255 * 2, k = Math.min(1, t | 0), f = t - k, a = tint[k], b = tint[k + 1]; return key12(...a.map((v, j) => Math.round(v + (b[j] - v) * f))); }) : null;
+  const hex = []; for (let k = 0; k < 4096; k++) hex.push('#' + k.toString(16).padStart(3, '0'));
+  scenes.push({ name: 'Media', bg: '#000', a: null, err: '',
+    init() {
+      this.buf = new Uint16Array(N);
+      if (this.loading) return; this.loading = true;
+      const ready = Object.values(window.RICE_ASCII || {})[0];
+      if (ready) { this.decode(ready).catch(e => this.err = String(e)); return; }   // embedded in the page
+      const sc = document.createElement('script');
+      sc.src = ANIM_SRC.startsWith('/') ? 'file://' + ANIM_SRC : ANIM_SRC;
+      sc.onload = () => { const a = Object.values(window.RICE_ASCII || {})[0]; if (a) this.decode(a).catch(e => this.err = String(e)); else this.err = 'no animation in ' + ANIM_SRC; };
+      sc.onerror = () => this.err = 'could not load ' + ANIM_SRC;
+      document.head.append(sc);
+    },
+    async decode(a) {
+      const bin = Uint8Array.from(atob(a.data), c => c.charCodeAt(0));
+      const out = new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate')));
+      this.px = new Uint8Array(await out.arrayBuffer()); this.a = a;
+      if (!P.get('size')) { FS = clamp(W / (a.cols * .6), 6, 40); resize(); }   // about one source cell per character
+    },
+    step(t) {
+      const a = this.a, buf = this.buf; buf.fill(0); if (!a) return;
+      const fr = Math.floor(t * a.fps) % a.frames, base = fr * a.cols * a.rows * 3, px = this.px;
+      const s = Math.max(cols / a.cols, rows / a.rows), ox = (cols - a.cols * s) / 2, oy = (rows - a.rows * s) / 2;
+      const R = 12 + A * 10, rp = ripples.filter(r => now - r.t < 2.5), gain = a.gain || 1.25;
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+        let sx = x, sy = y, boost = 0;
+        const dx = x - M.x, dy = (y - M.y) * AR, d = Math.hypot(dx, dy);
+        if (d < R) { const f = 1 - d / R, k = 1 - .45 * f * f; sx = M.x + dx * k; sy = M.y + dy * k / AR; boost = f * .3; }   // magnifying lens
+        for (const r of rp) { const ex = x - r.x, ey = (y - r.y) * AR, e = Math.hypot(ex, ey) + .001, age = now - r.t, w = e - age * 40, amp = 3 * Math.exp(-age * 1.5) * Math.exp(-w * w / 30); sx += ex / e * amp; sy += ey / e * amp / AR; boost += amp * .08; }
+        const u = Math.floor((sx - ox) / s), v = Math.floor((sy - oy) / s);
+        if (u < 0 || v < 0 || u >= a.cols || v >= a.rows) continue;
+        const j = base + (v * a.cols + u) * 3, r = px[j], g = px[j + 1], b = px[j + 2];
+        const L = (.299 * r + .587 * g + .114 * b) / 255 + boost + A * .15;
+        if (L < .07) continue;
+        const i = y * cols + x; chars[i] = rc(Math.min(1, L));
+        if (lut) buf[i] = lut[clamp(L * 255 | 0, 0, 255)] + 1;
+        else { const m = 1 + boost * 2; buf[i] = key12(Math.min(255, r * gain * m), Math.min(255, g * gain * m), Math.min(255, b * gain * m)) + 1; }
+      }
+    },
+    draw() {
+      ctx.fillStyle = this.bg; ctx.fillRect(0, 0, W, H);
+      if (!this.a) { ctx.fillStyle = '#888'; ctx.fillText(this.err || 'loading…', 20, 20); return; }
+      const buf = this.buf, cnt = new Int32Array(4098);
+      for (let i = 0; i < N; i++) cnt[buf[i] + 1]++;
+      for (let k = 1; k <= 4097; k++) cnt[k] += cnt[k - 1];
+      const pos = cnt.slice();
+      for (let i = 0; i < N; i++) { const k = buf[i]; if (k) order[pos[k]++] = i; }
+      for (let k = 1; k <= 4096; k++) {
+        const a = cnt[k], b = cnt[k + 1]; if (a === b) continue;
+        ctx.fillStyle = hex[k - 1];
+        for (let j = a; j < b; j++) { const i = order[j]; ctx.fillText(S(chars[i]), (i % cols) * cw, ((i / cols) | 0) * ch); }
+      }
+    } });
+}
+
+// ---------- renderer: one fillStyle per palette level ----------
+function draw(s) {
+  if (s.draw) return s.draw();
+  ctx.fillStyle = s.bg; ctx.fillRect(0, 0, W, H);
+  const pal = s.pal, L = pal.length, cnt = new Int32Array(L + 1);
+  for (let i = 0; i < N; i++) cnt[lvl[i] + 1]++;
+  for (let l = 1; l <= L; l++) cnt[l] += cnt[l - 1];
+  const pos = cnt.slice();
+  for (let i = 0; i < N; i++) { const l = lvl[i]; if (l) order[pos[l]++] = i; }
+  for (let l = 1; l < L; l++) {
+    const a = cnt[l], b = cnt[l + 1]; if (a === b) continue;
+    ctx.fillStyle = pal[l];
+    for (let j = a; j < b; j++) { const i = order[j]; ctx.fillText(S(chars[i]), (i % cols) * cw, ((i / cols) | 0) * ch); }
+  }
+}
+
+// ---------- HUD ----------
+const hud = document.getElementById('hud'), tip = document.getElementById('tip');
+let cur = Math.max(0, scenes.findIndex(s => s.name.toLowerCase() === (P.get('scene') || (ANIM_SRC ? 'media' : '')).toLowerCase()));
+let hudOff = P.get('hud') === '0', autoSec = +P.get('auto') || 0, autoAt = 0, uiAt = 0, tipT;
+function flash(msg) { tip.textContent = msg; tip.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tip.style.opacity = 0, 2200); }
+function btn(label, fn) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; hud.append(b); return b; }
+const sb = scenes.map((s, i) => btn(`${i + 1} ${s.name}`, () => go(i)));
+hud.append(Object.assign(document.createElement('span'), { className: 'sep' }));
+const micB = btn('mic', toggleMic), autoB = btn('auto', toggleAuto); btn('hide', () => { hudOff = true; flash('press H to show controls'); refreshHud(); });
+function refreshHud() { sb.forEach((b, i) => b.classList.toggle('on', i === cur)); micB.classList.toggle('on', !!analyser); autoB.classList.toggle('on', autoSec > 0); }
+function go(i) { cur = (i + scenes.length) % scenes.length; autoAt = now; ripples.length = 0; refreshHud(); flash(scenes[cur].name); }
+function toggleAuto() { autoSec = autoSec ? 0 : 40; autoAt = now; flash(autoSec ? 'auto-cycle every 40s' : 'auto-cycle off'); refreshHud(); }
+function wake() { uiAt = now; }
+addEventListener('keydown', e => {
+  const k = e.key;
+  if (k >= '1' && k <= '9' && +k <= scenes.length) go(+k - 1);
+  else if (k === 'ArrowRight' || k === ' ') go(cur + 1);
+  else if (k === 'ArrowLeft') go(cur - 1);
+  else if (k === 'm' || k === 'M') toggleMic();
+  else if (k === 'a' || k === 'A') toggleAuto();
+  else if (k === 'h' || k === 'H') { hudOff = !hudOff; wake(); }
+  else if (k === '+' || k === '=') { FS = Math.min(32, FS + 2); resize(); }
+  else if (k === '-') { FS = Math.max(8, FS - 2); resize(); }
+});
+if (P.get('hud') === '0') { tip.style.opacity = 0; hud.classList.add('hide'); } else setTimeout(() => tip.style.opacity = 0, 6000);
+
+// ---------- loop ----------
+// fps cap (a wallpaper doesn't need 144 Hz) and a full pause while the page is hidden
+const FPS = +P.get('fps') || 60;
+let last = 0;
+function frame(ms) {
+  if (document.hidden || ms - last * 1000 < 1000 / FPS - 3) { requestAnimationFrame(frame); return; }
+  const t = ms / 1000, dt = Math.min(.05, t - last || .016); last = t; now = t;
+  const idle = M.last < 0 || t - M.last > 5;            // no pointer: a "ghost" cursor wanders so it stays alive
+  if (idle) {
+    M.tx = cols * (.5 + .32 * Math.sin(t * .21) + .08 * Math.sin(t * .67));
+    M.ty = rows * (.45 + .28 * Math.sin(t * .29 + 1.3));
+    if (Math.random() < dt / 6) click(Math.random() * cols, Math.random() * rows);
+  }
+  const k = idle ? .03 : .25, ox = M.x, oy = M.y;
+  M.x += (M.tx - M.x) * k; M.y += (M.ty - M.y) * k;
+  M.speed += (Math.hypot(M.x - ox, (M.y - oy) * AR) / dt - M.speed) * .2;
+  readAudio();
+  if (autoSec && t - autoAt > autoSec) go(cur + 1);
+  const showUi = !hudOff && t - uiAt < 2.5;
+  hud.classList.toggle('hide', !showUi); stage.classList.toggle('idle', !showUi && !idle);
+  const s = scenes[cur]; if (!s.ready) { s.init(); s.ready = true; }
+  lvl.fill(0); s.step(t, dt); draw(s);
+  while (ripples.length && now - ripples[0].t > 4) ripples.shift();
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', resize);
+resize(); refreshHud(); requestAnimationFrame(frame);
+if (P.get('audio') === '1') toggleMic();
+</script>
+</body>
+</html>

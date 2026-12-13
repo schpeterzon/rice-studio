@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""rice-fetch: fastfetch with an animated logo, set up in Rice Studio → Fetch.
+
+  rice-fetch              system info; the logo animates in place for a moment
+  rice-fetch --no-anim    no animation
+  rice-fetch --loop       keep animating until a key is pressed
+  rice-fetch --anim FILE  use another animation file (Rice Studio previews use this)
+
+Without a Rice Studio fetch setup it simply runs fastfetch.
+"""
+import json, os, re, select, shutil, subprocess, sys, time
+from pathlib import Path
+
+DATA = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "rice-studio/fetch"
+CSI_NOT_SGR = re.compile(r"\x1b\[[0-9;?]*[A-LN-Za-ln-z]")
+VISIBLE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+def plain_fastfetch(args):
+    if shutil.which("fastfetch"):
+        os.execvp("fastfetch", ["fastfetch"] + args)
+    sys.exit("fastfetch is not installed")
+
+def main(argv):
+    anim_path, preview = DATA / "anim.json", False
+    if "--anim" in argv:
+        i = argv.index("--anim")
+        anim_path, preview = Path(argv[i + 1]), True
+        del argv[i:i + 2]
+    if "-h" in argv or "--help" in argv:
+        print(__doc__); return 0
+    try:
+        A = json.loads(anim_path.read_text())
+        cfg = Path(A["config"])
+        if not preview and not cfg.read_text(errors="replace").startswith(A["marker"][:22]):
+            raise ValueError("config was replaced")
+    except (OSError, ValueError, KeyError):
+        plain_fastfetch([a for a in argv if not a.startswith("--no-anim") and a != "--loop"])
+    if not shutil.which("fastfetch"):
+        sys.exit("fastfetch is not installed")
+    r = subprocess.run(["fastfetch", "--config", str(cfg), "--logo-type", "none", "--pipe", "false"],
+                       capture_output=True, text=True)
+    info = CSI_NOT_SGR.sub("", r.stdout).rstrip("\n").split("\n")
+    frames, (top, left, right) = A["frames"], A["pad"]
+    W, H = A["width"], A["height"]
+    total = max(len(info), top + H)
+
+    def lines(frame):
+        out = []
+        for i in range(total):
+            li = i - top
+            logo = frame[li] if 0 <= li < H else " " * W
+            out.append(((" " * left + logo + " " * right) if W else "") + (info[i] if i < len(info) else ""))
+        return out
+
+    tty = sys.stdout.isatty()
+    term = shutil.get_terminal_size((200, 100))
+    fits = all(len(VISIBLE.sub("", l)) <= term.columns for l in lines(frames[-1])) and total < term.lines - 1
+    animate = tty and fits and W and len(frames) > 1 and "--no-anim" not in argv
+    out = sys.stdout
+    out.write("\n".join(lines(frames[0] if animate else frames[-1])) + "\n")
+    out.flush()
+    if not animate:
+        return 0
+
+    def draw(frame):
+        buf = []
+        for r in range(H):
+            up = total - (top + r)
+            buf.append(f"\x1b[{up}A\r" + (f"\x1b[{left}C" if left else "") + frame[r] + f"\x1b[{up}B\r")
+        out.write("".join(buf))
+        out.flush()
+
+    loop_forever = "--loop" in argv
+    old = None
+    if loop_forever and sys.stdin.isatty():
+        import termios, tty as ttymod
+        old = termios.tcgetattr(sys.stdin)
+        ttymod.setcbreak(sys.stdin)
+    out.write("\x1b[?25l")
+    try:
+        delay = 1 / A.get("fps", 24)
+        end = time.time() + max(A.get("seconds", 1.6), 0.5)
+        i = 0
+        while True:
+            draw(frames[i % len(frames)])
+            i += 1
+            time.sleep(delay)
+            if loop_forever:
+                if old is not None and select.select([sys.stdin], [], [], 0)[0]:
+                    sys.stdin.read(1); break
+                continue
+            if not A.get("loop") and i >= len(frames):
+                break
+            if A.get("loop") and time.time() >= end and i % len(frames) == 0:
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        draw(frames[-1])
+        out.write("\x1b[?25h")
+        out.flush()
+        if old is not None:
+            import termios
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

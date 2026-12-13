@@ -7,6 +7,9 @@
   rice-studio snapshot NAME       save the current desktop as a preset
   rice-studio restore             go back to the latest restore point
   rice-studio restore-points      list restore points
+  rice-studio live …              live ASCII wallpapers      (rice-studio live help)
+  rice-studio ascii convert FILE  picture/GIF/video → ASCII animation
+  rice-studio fetch …             fastfetch logo, animation and info lines
 """
 import os, sys
 from pathlib import Path
@@ -29,6 +32,11 @@ for cand in (here, Path.home() / ".local/share/rice-studio/app"):
 def cli(argv):
     from ricestudio import core
     cmd = argv[0]
+    if cmd in ("live", "ascii", "fetch"):
+        from ricestudio import cli_ascii
+        if argv[1:2] in (["help"], ["-h"], ["--help"]):
+            print(cli_ascii.HELP); return 0
+        return cli_ascii.main(cmd, argv[1:])
     if cmd not in ("-h", "--help", "help"):
         core.ensure_builtins()  # first run: built-in looks + snapshot of the original desktop
     if cmd in ("-h", "--help", "help"):
