@@ -675,6 +675,7 @@ def capture_current(name, dest_root=PRESETS, description=""):
     data["desktop"]["lockscreen"] = "file:" + lock if lock else None
     data["terminal"]["mode"] = "raw"
     data["terminal"]["move_opacity"] = moving_state()
+    data["terminal"]["kwin_blur"] = blur_strength_state()
     data["terminal"]["wobbly"] = wobbly_state()
     if corners_installed():
         data["terminal"]["rounded"], data["terminal"]["radius"] = corners_state()
@@ -717,6 +718,7 @@ def kitty_conf(t, use_zsh):
         f"hide_window_decorations     {'no' if t.get('titlebar') else 'yes'}",
         *kitty_border_lines(t),
         f"background_opacity          {t['opacity']}",
+        "dynamic_background_opacity  yes",          # lets a reload change the opacity of windows already open
         f"background_blur             {t['blur']}",
         "confirm_os_window_close     0",
         "enable_audio_bell           no",
@@ -1089,6 +1091,22 @@ def apply_moving(t, log):
     run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "translucency"])
     log(f"Windows while moving: {val}% opaque" if val < 100 else "Windows while moving: unchanged")
 
+# ---------------------------------------------------------------- blur strength (KWin blur effect)
+# On KDE, kitty's background_blur only switches blur on; how strong it is comes from KWin's blur effect.
+def blur_strength_state():
+    try:
+        return int(float(kread("kwinrc", ["Effect-blur"], "BlurStrength", "10")))
+    except ValueError:
+        return 10
+
+def apply_blur_strength(t, log):
+    if "kwin_blur" not in t:         # presets that never set it leave KWin alone
+        return
+    val = max(1, min(15, int(t["kwin_blur"])))
+    kwrite("kwinrc", ["Effect-blur"], "BlurStrength", val)
+    run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "blur"])
+    log(f"Blur strength: {val}")
+
 # ---------------------------------------------------------------- wobbly windows (KWin effect)
 # The "Wobbliness" steps of KWin's own settings page: (name, stiffness, drag, move factor)
 WOBBLY_SETS = [("Subtle", 15, 80, 10), ("Gentle", 10, 85, 10), ("Medium", 6, 90, 10), ("Loose", 3, 92, 20), ("Jelly", 1, 97, 25)]
@@ -1153,6 +1171,7 @@ def apply_terminal(preset, log):
     apply_corners(t, log)
     apply_moving(t, log)
     apply_wobbly(t, log)
+    apply_blur_strength(t, log)
     _reload_kitty()
 
 def apply_shell(preset, log):

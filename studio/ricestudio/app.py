@@ -561,9 +561,7 @@ class Editor(Adw.NavigationPage):
         self._combo(g3, "Font", [(f, f) for f in fonts], t["font"], lambda v: (t.__setitem__("font", v), self.changed()))
         for key, title, lo, hi, step, dig, sub in (
                 ("size", "Font size", 8, 24, 0.5, 1, None),
-                ("opacity", "Opacity", 0.5, 1, 0.02, 2, "Lower = more see-through, all the time"),
-                ("blur", "Background blur", 0, 64, 2, 0, "Blurs what is behind the terminal. A strong blur over a dark "
-                 "wallpaper can look almost solid; 0 shows the wallpaper clearly"),
+                ("opacity", "Opacity", 0.3, 1, 0.02, 2, "Lower = more see-through, all the time"),
                 ("padding", "Padding", 0, 40, 1, 0, "Space between text and the window edge")):
             row = Adw.SpinRow.new_with_range(lo, hi, step)
             row.set_title(title)
@@ -573,6 +571,20 @@ class Editor(Adw.NavigationPage):
             row.set_value(t.get(key, lo))
             row.connect("notify::value", lambda r, _, k=key, d=dig: (t.__setitem__(k, round(r.get_value(), d) if d else int(r.get_value())), self.changed()))
             g3.add(row)
+        bl = Adw.SwitchRow(title="Blur behind the terminal", active=bool(t.get("blur")),
+                           subtitle="KWin blurs whatever is behind the terminal. Over a dark wallpaper or window that can "
+                                    "look almost solid; turn it off to see through clearly")
+        bs = Adw.SpinRow.new_with_range(1, 15, 1)
+        bs.set_title("Blur strength")
+        bs.set_subtitle("Lower = clearer. This is KWin's blur, so it also changes other blurred windows and panels; "
+                        "a preset only changes it once you edit it here")
+        bs.set_value(t.get("kwin_blur", core.blur_strength_state()))
+        bs.set_sensitive(bl.get_active())
+        bl.connect("notify::active", lambda r, _: (t.__setitem__("blur", 24 if r.get_active() else 0),
+                                                   bs.set_sensitive(r.get_active()), self.changed()))
+        bs.connect("notify::value", lambda r, _: (t.__setitem__("kwin_blur", int(r.get_value())), self.changed()))
+        g3.add(bl)
+        g3.add(bs)
         tr = Adw.SwitchRow(title="Cursor trail", subtitle="A short glowing tail when the cursor jumps", active=t.get("cursor_trail", True))
         tr.connect("notify::active", lambda r, _: (t.__setitem__("cursor_trail", r.get_active()), self.changed()))
         g3.add(tr)
