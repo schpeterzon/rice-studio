@@ -532,8 +532,7 @@ def default_preset(name="New preset"):
                     "global_theme": None, "global_layout": False},
         "terminal": {"mode": "generated", "colors": pal, "font": "Fira Code", "size": 12.5, "opacity": 0.92,
                      "blur": 24, "padding": 14, "cursor_trail": True, "tabs": "powerline",
-                     "titlebar": False, "rounded": True, "radius": 12, "border": 0, "border_color": None,
-                     "move_opacity": 100},
+                     "titlebar": False, "rounded": True, "radius": 12, "border": 0, "border_color": None},
         "shell": {"mode": "generated", "zsh": True, "prompt": "informative", "show_user": True, "os_icon": True},
         "layout": {"captured": False, "kwin": False},
     }
@@ -676,6 +675,7 @@ def capture_current(name, dest_root=PRESETS, description=""):
     data["desktop"]["lockscreen"] = "file:" + lock if lock else None
     data["terminal"]["mode"] = "raw"
     data["terminal"]["move_opacity"] = moving_state()
+    data["terminal"]["wobbly"] = wobbly_state()
     if corners_installed():
         data["terminal"]["rounded"], data["terminal"]["radius"] = corners_state()
     else:
@@ -1089,6 +1089,43 @@ def apply_moving(t, log):
     run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "translucency"])
     log(f"Windows while moving: {val}% opaque" if val < 100 else "Windows while moving: unchanged")
 
+# ---------------------------------------------------------------- wobbly windows (KWin effect)
+# The "Wobbliness" steps of KWin's own settings page: (name, stiffness, drag, move factor)
+WOBBLY_SETS = [("Subtle", 15, 80, 10), ("Gentle", 10, 85, 10), ("Medium", 6, 90, 10), ("Loose", 3, 92, 20), ("Jelly", 1, 97, 25)]
+
+def wobbly_state():
+    G = ["Effect-wobblywindows"]
+    def num(k, d):
+        try:
+            return int(float(kread("kwinrc", G, k, str(d))))
+        except ValueError:
+            return d
+    flag = lambda k, d: kread("kwinrc", G, k, "true" if d else "false").lower() == "true"
+    return {"on": kread("kwinrc", ["Plugins"], "wobblywindowsEnabled", "false").lower() == "true",
+            "level": max(0, min(4, num("WobblynessLevel", 0))), "advanced": flag("AdvancedMode", False),
+            "stiffness": num("Stiffness", 15), "drag": num("Drag", 80), "move_factor": num("MoveFactor", 10),
+            "move": flag("MoveWobble", True), "resize": flag("ResizeWobble", True)}
+
+def apply_wobbly(t, log):
+    w = t.get("wobbly")
+    if not w:                        # presets that never set it leave KWin alone
+        return
+    on, G = bool(w.get("on")), ["Effect-wobblywindows"]
+    b = lambda v: "true" if v else "false"
+    kwrite("kwinrc", ["Plugins"], "wobblywindowsEnabled", b(on))
+    kwrite("kwinrc", G, "WobblynessLevel", int(w.get("level", 0)))
+    kwrite("kwinrc", G, "AdvancedMode", b(w.get("advanced")))
+    kwrite("kwinrc", G, "Stiffness", int(w.get("stiffness", 15)))
+    kwrite("kwinrc", G, "Drag", int(w.get("drag", 80)))
+    kwrite("kwinrc", G, "MoveFactor", int(w.get("move_factor", 10)))
+    kwrite("kwinrc", G, "MoveWobble", b(w.get("move", True)))
+    kwrite("kwinrc", G, "ResizeWobble", b(w.get("resize", True)))
+    run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects." + ("loadEffect" if on else "unloadEffect"), "wobblywindows"])
+    if on:
+        run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "wobblywindows"])
+    name = "custom" if w.get("advanced") else WOBBLY_SETS[max(0, min(4, int(w.get("level", 0))))][0].lower()
+    log(f"Wobbly windows: {name}" if on else "Wobbly windows: off")
+
 def apply_terminal(preset, log):
     t, sh = preset.data["terminal"], preset.data["shell"]
     kdir = CFG / "kitty"
@@ -1115,6 +1152,7 @@ def apply_terminal(preset, log):
             + (" · title bar" if t.get("titlebar") else ""))
     apply_corners(t, log)
     apply_moving(t, log)
+    apply_wobbly(t, log)
     _reload_kitty()
 
 def apply_shell(preset, log):

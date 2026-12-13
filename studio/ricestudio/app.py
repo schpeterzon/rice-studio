@@ -573,14 +573,6 @@ class Editor(Adw.NavigationPage):
             row.set_value(t.get(key, lo))
             row.connect("notify::value", lambda r, _, k=key, d=dig: (t.__setitem__(k, round(r.get_value(), d) if d else int(r.get_value())), self.changed()))
             g3.add(row)
-        mv = Adw.SpinRow.new_with_range(10, 100, 5)
-        mv.set_title("While moving")
-        mv.set_subtitle("Opacity of a window while you drag or resize it, in %. 100 = no change. "
-                        "Done by KWin, so it applies to every window, not just kitty")
-        mv.set_digits(0)
-        mv.set_value(t.get("move_opacity", 100))
-        mv.connect("notify::value", lambda r, _: (t.__setitem__("move_opacity", int(r.get_value())), self.changed()))
-        g3.add(mv)
         tr = Adw.SwitchRow(title="Cursor trail", subtitle="A short glowing tail when the cursor jumps", active=t.get("cursor_trail", True))
         tr.connect("notify::active", lambda r, _: (t.__setitem__("cursor_trail", r.get_active()), self.changed()))
         g3.add(tr)
@@ -588,6 +580,84 @@ class Editor(Adw.NavigationPage):
                     t.get("tabs", "powerline"), lambda v: (t.__setitem__("tabs", v), self.changed()))
         self._add(page, g3)
         self._add(page, self._window_shape_group(t))
+        self._add(page, self._moving_group(t))
+
+    def _moving_group(self, t):
+        """See-through and wobbly while moving. KWin settings: a preset only carries them once edited here."""
+        g = Adw.PreferencesGroup(title="Moving windows",
+                                 description="Done by KWin, so these apply to every window, not just kitty. A preset only "
+                                             "changes them once you edit them here; until then it leaves yours as they are.")
+        mv = Adw.SpinRow.new_with_range(10, 100, 5)
+        mv.set_title("Opacity while moving")
+        mv.set_subtitle("How see-through a window is while you drag or resize it, in %. 100 = no change")
+        mv.set_digits(0)
+        mv.set_value(t.get("move_opacity", core.moving_state()))
+        mv.connect("notify::value", lambda r, _: (t.__setitem__("move_opacity", int(r.get_value())), self.changed()))
+        g.add(mv)
+
+        w = dict(t.get("wobbly") or core.wobbly_state())
+        busy = [False]
+        on = Adw.SwitchRow(title="Wobbly windows", subtitle="Windows bend and wobble like jelly while you move them",
+                           active=w["on"])
+        g.add(on)
+        names = [n for n, *_ in core.WOBBLY_SETS] + ["Custom"]
+        lvl = Adw.ComboRow(title="Wobbliness", model=Gtk.StringList.new(names))
+        lvl.set_selected(5 if w["advanced"] else w["level"])
+        g.add(lvl)
+        spins = {}
+        for key, title, lo, hi, sub in (("stiffness", "Stiffness", 1, 50, "Lower = floppier"),
+                                        ("drag", "Drag", 50, 99, "Higher = keeps wobbling longer"),
+                                        ("move_factor", "Move factor", 1, 50, "How far the window lags behind the pointer")):
+            r = Adw.SpinRow.new_with_range(lo, hi, 1)
+            r.set_title(title)
+            r.set_subtitle(sub)
+            r.set_value(w[key])
+            g.add(r)
+            spins[key] = r
+        mw = Adw.SwitchRow(title="Wobble when moving", active=w["move"])
+        rw = Adw.SwitchRow(title="Wobble when resizing", active=w["resize"])
+        g.add(mw)
+        g.add(rw)
+
+        def refresh():
+            for r in (lvl, mw, rw, *spins.values()):
+                r.set_sensitive(w["on"])
+            for r in spins.values():
+                r.set_visible(w["advanced"])
+
+        def store():
+            if busy[0]:
+                return
+            t["wobbly"] = dict(w)
+            self.changed()
+            refresh()
+
+        def on_level(*_):
+            if busy[0]:
+                return
+            i = lvl.get_selected()
+            w["advanced"] = i >= len(core.WOBBLY_SETS)
+            if not w["advanced"]:
+                _, w["stiffness"], w["drag"], w["move_factor"] = core.WOBBLY_SETS[i]
+                w["level"] = i
+                busy[0] = True
+                for k, r in spins.items():
+                    r.set_value(w[k])
+                busy[0] = False
+            store()
+
+        def on_spin(key, r):
+            w[key] = int(r.get_value())
+            store()
+
+        on.connect("notify::active", lambda r, _: (w.__setitem__("on", r.get_active()), store()))
+        lvl.connect("notify::selected", on_level)
+        for k, r in spins.items():
+            r.connect("notify::value", lambda r, _, k=k: on_spin(k, r))
+        mw.connect("notify::active", lambda r, _: (w.__setitem__("move", r.get_active()), store()))
+        rw.connect("notify::active", lambda r, _: (w.__setitem__("resize", r.get_active()), store()))
+        refresh()
+        return g
 
     def _window_shape_group(self, t):
         g = Adw.PreferencesGroup(title="Window shape",
