@@ -8,6 +8,20 @@ mkdir -p "$APPDATA/app" "$HOME/.local/bin" "$HOME/.local/share/applications"
 rm -rf "$APPDATA/app/ricestudio" "$APPDATA/app/data"
 cp -r "$SRC/ricestudio" "$SRC/data" "$APPDATA/app/"
 find "$APPDATA/app" -name __pycache__ -prune -exec rm -rf {} +
+# remember what was installed, so the app can tell when GitHub has something newer (Menu > Check for updates)
+ROOT="$(cd "$SRC/.." && pwd)"
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  : "${RICE_STUDIO_COMMIT:=$(git -C "$ROOT" rev-parse HEAD)}"
+  : "${RICE_STUDIO_BRANCH:=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)}"
+  : "${RICE_STUDIO_SOURCE:=$ROOT}"
+fi
+python3 - "$APPDATA/app/version.json" "${RICE_STUDIO_COMMIT:-}" "${RICE_STUDIO_BRANCH:-}" "${RICE_STUDIO_SOURCE:-}" \
+          "${RICE_STUDIO_REPO:-schpeterzon/rice-studio}" <<'PY'
+import json, sys, datetime
+path, commit, branch, source, repo = sys.argv[1:6]
+json.dump({"commit": commit, "branch": branch or "main", "source": source, "repo": repo,
+           "installed": datetime.datetime.now().isoformat(timespec="seconds")}, open(path, "w"), indent=2)
+PY
 if [[ -d "$SRC/../wallpapers" ]]; then
   echo "Copying wallpapers…"
   mkdir -p "$APPDATA/wallpapers"

@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import app_ascii, core, palettes, render, skin
+from . import app_ascii, core, palettes, render, skin, update
 
 APP_ID = "dev.rice.Studio"
 
@@ -991,12 +991,28 @@ class Window(Adw.ApplicationWindow):
         look = Gio.SimpleAction.new_stateful("terminal-look", None, GLib.Variant.new_boolean(skin.enabled()))
         look.connect("change-state", self._on_look)
         self.add_action(look)
+        chk = Gio.SimpleAction.new("check-updates", None)
+        chk.connect("activate", lambda *_: self.check_updates())
+        self.add_action(chk)
+        auto = Gio.SimpleAction.new_stateful("update-check", None, GLib.Variant.new_boolean(update.auto_check()))
+        auto.connect("change-state", lambda a, v: (a.set_state(v), update.set_auto_check(v.get_boolean())))
+        self.add_action(auto)
         menu = Gio.Menu()
         menu.append("Terminal look", "win.terminal-look")
+        upd = Gio.Menu()
+        upd.append("Check for updates", "win.check-updates")
+        upd.append("Check for updates at start", "win.update-check")
+        v = update.installed()
+        upd.append(f"Version {update.short(v.get('commit'))}" + (f" ({v['branch']})" if v.get("branch") else ""), "win.none")
+        menu.append_section(None, upd)
         hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
         tv.add_top_bar(hb)
         self.banner = Adw.Banner(title="")
         tv.add_top_bar(self.banner)
+        self.update_info = None
+        self.upd_banner = Adw.Banner(title="", button_label="Update…")
+        self.upd_banner.connect("button-clicked", lambda *_: self.ask_update())
+        tv.add_top_bar(self.upd_banner)
         tv.set_content(self.stack)
 
         # presets
@@ -1044,6 +1060,68 @@ class Window(Adw.ApplicationWindow):
             for p in missing:
                 render.render_preview_png(p, p.path / "preview.png")
         bg(work, lambda *_: (self.refresh(), self._debug_open()))
+        if update.auto_check() and not os.environ.get("RICE_STUDIO_SHOT"):
+            GLib.timeout_add_seconds(3, lambda: (self.check_updates(quiet=True), False)[1])
+
+    # ------------------------------------------------------------------ updates from GitHub
+    def check_updates(self, quiet=False):
+        def done(info, err):
+            if err:
+                if not quiet:
+                    self.toast(f"Couldn't check for updates: {err}", timeout=8)
+                return
+            self.update_info = info
+            if info["available"]:
+                n = len(info["changes"])
+                self.upd_banner.set_title("A new version of Rice Studio is on GitHub" + (f" ({n} change{'s' if n != 1 else ''})" if n else ""))
+                self.upd_banner.set_button_label("Update…")
+                self.upd_banner.set_revealed(True)
+            elif not quiet:
+                self.toast(f"Rice Studio is up to date ({update.short(info['current'])} on {info['branch']})")
+        bg(update.check, done)
+
+    def ask_update(self):
+        info = self.update_info
+        if not info:
+            return
+        ch = info["changes"]
+        body = f"{update.short(info['current'])} → {update.short(info['latest'])} on {info['branch']}"
+        if ch:
+            body += "\n\n" + "\n".join("• " + c for c in ch[:12]) + (f"\n…and {len(ch) - 12} more" if len(ch) > 12 else "")
+        dlg = Adw.AlertDialog(heading="Update Rice Studio?", body=body)
+        dlg.add_response("cancel", "Not now")
+        dlg.add_response("update", "Update")
+        dlg.set_response_appearance("update", Adw.ResponseAppearance.SUGGESTED)
+        dlg.connect("response", lambda d, r: r == "update" and self.run_update())
+        dlg.present(self)
+
+    def run_update(self):
+        self.upd_banner.set_title("Updating Rice Studio…")
+        self.upd_banner.set_button_label(None)
+        say = lambda m: GLib.idle_add(lambda: (self.upd_banner.set_title(m), False)[1])
+
+        def done(out, err):
+            if err:
+                self.upd_banner.set_title(f"Update failed: {err}")
+                self.upd_banner.set_button_label("Try again")
+                return
+            self.upd_banner.set_revealed(False)
+            body = "Restart Rice Studio to use the new version."
+            if update.needs_plasma_restart(out):
+                body += ("\n\nThe live wallpaper plugin was updated too. A wallpaper already showing loads it after "
+                         "Plasma restarts (or log out and back in).")
+            dlg = Adw.AlertDialog(heading="Rice Studio updated", body=body)
+            dlg.add_response("later", "Later")
+            dlg.add_response("restart", "Restart now")
+            dlg.set_response_appearance("restart", Adw.ResponseAppearance.SUGGESTED)
+            dlg.connect("response", lambda d, r: r == "restart" and self.restart_app())
+            dlg.present(self)
+        bg(lambda: update.apply(self.update_info, log=say), done)
+
+    def restart_app(self):
+        app = self.get_application()
+        app.restart = True        # main() starts the new version once this one has quit
+        app.quit()
 
     def _debug_open(self):
         # RICE_STUDIO_OPEN="night:terminal" opens an editor tab, "tab:restore" a main tab (used for screenshots)
@@ -1406,4 +1484,8 @@ class App(Adw.Application):
 
 
 def main():
-    return App().run([sys.argv[0]])
+    app = App()
+    rc = app.run([sys.argv[0]])
+    if getattr(app, "restart", False):
+        os.execv(sys.executable, [sys.executable, launcher_path()])
+    return rc

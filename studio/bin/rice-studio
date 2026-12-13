@@ -10,6 +10,7 @@
   rice-studio live …              live ASCII wallpapers      (rice-studio live help)
   rice-studio ascii convert FILE  picture/GIF/video → ASCII animation
   rice-studio fetch …             fastfetch logo, animation and info lines
+  rice-studio update [--check]    update from GitHub (or only check)
 """
 import os, sys
 from pathlib import Path
@@ -32,6 +33,27 @@ for cand in (here, Path.home() / ".local/share/rice-studio/app"):
 def cli(argv):
     from ricestudio import core
     cmd = argv[0]
+    if cmd == "update":
+        from ricestudio import update
+        try:
+            info = update.check()
+        except update.UpdateError as e:
+            print(f"Couldn't check for updates: {e}"); return 1
+        if not info["available"]:
+            print(f"Up to date ({update.short(info['current'])} on {info['branch']})"); return 0
+        print(f"Update available: {update.short(info['current'])} → {update.short(info['latest'])} on {info['branch']}")
+        for c in info["changes"][:20]:
+            print("  • " + c)
+        if "--check" in argv:
+            return 0
+        try:
+            out = update.apply(info)
+        except update.UpdateError as e:
+            print(f"Update failed: {e}"); return 1
+        print("Updated. Reopen Rice Studio to use the new version.")
+        if update.needs_plasma_restart(out):
+            print("The live wallpaper plugin was updated too: restart Plasma to load it.")
+        return 0
     if cmd in ("live", "ascii", "fetch"):
         from ricestudio import cli_ascii
         if argv[1:2] in (["help"], ["-h"], ["--help"]):
