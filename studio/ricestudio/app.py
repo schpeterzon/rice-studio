@@ -561,8 +561,9 @@ class Editor(Adw.NavigationPage):
         self._combo(g3, "Font", [(f, f) for f in fonts], t["font"], lambda v: (t.__setitem__("font", v), self.changed()))
         for key, title, lo, hi, step, dig, sub in (
                 ("size", "Font size", 8, 24, 0.5, 1, None),
-                ("opacity", "Opacity", 0.5, 1, 0.02, 2, "Lower = more see-through"),
-                ("blur", "Background blur", 0, 64, 2, 0, "Blurs what is behind a see-through window"),
+                ("opacity", "Opacity", 0.5, 1, 0.02, 2, "Lower = more see-through, all the time"),
+                ("blur", "Background blur", 0, 64, 2, 0, "Blurs what is behind the terminal. A strong blur over a dark "
+                 "wallpaper can look almost solid; 0 shows the wallpaper clearly"),
                 ("padding", "Padding", 0, 40, 1, 0, "Space between text and the window edge")):
             row = Adw.SpinRow.new_with_range(lo, hi, step)
             row.set_title(title)
@@ -572,6 +573,14 @@ class Editor(Adw.NavigationPage):
             row.set_value(t.get(key, lo))
             row.connect("notify::value", lambda r, _, k=key, d=dig: (t.__setitem__(k, round(r.get_value(), d) if d else int(r.get_value())), self.changed()))
             g3.add(row)
+        mv = Adw.SpinRow.new_with_range(10, 100, 5)
+        mv.set_title("While moving")
+        mv.set_subtitle("Opacity of a window while you drag or resize it, in %. 100 = no change. "
+                        "Done by KWin, so it applies to every window, not just kitty")
+        mv.set_digits(0)
+        mv.set_value(t.get("move_opacity", 100))
+        mv.connect("notify::value", lambda r, _: (t.__setitem__("move_opacity", int(r.get_value())), self.changed()))
+        g3.add(mv)
         tr = Adw.SwitchRow(title="Cursor trail", subtitle="A short glowing tail when the cursor jumps", active=t.get("cursor_trail", True))
         tr.connect("notify::active", lambda r, _: (t.__setitem__("cursor_trail", r.get_active()), self.changed()))
         g3.add(tr)

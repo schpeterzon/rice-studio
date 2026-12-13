@@ -532,7 +532,8 @@ def default_preset(name="New preset"):
                     "global_theme": None, "global_layout": False},
         "terminal": {"mode": "generated", "colors": pal, "font": "Fira Code", "size": 12.5, "opacity": 0.92,
                      "blur": 24, "padding": 14, "cursor_trail": True, "tabs": "powerline",
-                     "titlebar": False, "rounded": True, "radius": 12, "border": 0, "border_color": None},
+                     "titlebar": False, "rounded": True, "radius": 12, "border": 0, "border_color": None,
+                     "move_opacity": 100},
         "shell": {"mode": "generated", "zsh": True, "prompt": "informative", "show_user": True, "os_icon": True},
         "layout": {"captured": False, "kwin": False},
     }
@@ -674,6 +675,7 @@ def capture_current(name, dest_root=PRESETS, description=""):
     lock = current_lockscreen()
     data["desktop"]["lockscreen"] = "file:" + lock if lock else None
     data["terminal"]["mode"] = "raw"
+    data["terminal"]["move_opacity"] = moving_state()
     if corners_installed():
         data["terminal"]["rounded"], data["terminal"]["radius"] = corners_state()
     else:
@@ -1062,6 +1064,31 @@ def apply_corners(t, log):
     log((f"Rounded corners: {radius}px" + (f", {t.get('border')}px border" if t.get("border") else "")) if want
         else "Rounded corners: off")
 
+# ---------------------------------------------------------------- see-through while moving (KWin Translucency effect)
+def moving_state():
+    """Opacity in percent of windows while they are moved or resized; 100 = unchanged."""
+    if kread("kwinrc", ["Plugins"], "translucencyEnabled", "false") != "true":
+        return 100
+    try:
+        return int(float(kread("kwinrc", ["Effect-translucency"], "MoveResize", "80")))
+    except ValueError:
+        return 100
+
+def apply_moving(t, log):
+    if "move_opacity" not in t:     # presets made before this option existed: leave KWin alone
+        return
+    val = max(10, min(100, int(t["move_opacity"])))
+    on = kread("kwinrc", ["Plugins"], "translucencyEnabled", "false") == "true"
+    if val >= 100 and not on:
+        return
+    # only the move/resize value is touched, so other Translucency settings the user made stay as they are
+    kwrite("kwinrc", ["Effect-translucency"], "MoveResize", val)
+    if val < 100 and not on:
+        kwrite("kwinrc", ["Plugins"], "translucencyEnabled", "true")
+        run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.loadEffect", "translucency"])
+    run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "translucency"])
+    log(f"Windows while moving: {val}% opaque" if val < 100 else "Windows while moving: unchanged")
+
 def apply_terminal(preset, log):
     t, sh = preset.data["terminal"], preset.data["shell"]
     kdir = CFG / "kitty"
@@ -1087,6 +1114,7 @@ def apply_terminal(preset, log):
         log(f"kitty: {t['colors'].get('name', 'custom')} · {t['font']} {t['size']}"
             + (" · title bar" if t.get("titlebar") else ""))
     apply_corners(t, log)
+    apply_moving(t, log)
     _reload_kitty()
 
 def apply_shell(preset, log):
