@@ -262,41 +262,6 @@ def globe(W, H, out):
     c.finish(out)
 
 
-def radar(W, H, out):
-    """A radar scope: range rings, a fading sweep and contacts."""
-    g = Grid(W / H)
-    GREEN, RED = '#39ff88', '#ff4d6d'
-    X, Y, R = 0.26, 0.50, 0.42
-    dx, dy = g.u - X, g.v - Y; d = np.hypot(dx, dy); a = np.arctan2(dy, dx)
-    inside = d < R
-    g.put(inside, 0.0021, hexc('#163322'))                                   # phosphor screen
-    # range rings and cross hairs
-    for rr in (0.105, 0.21, 0.315, R):
-        g.put(np.abs(d - rr) < SP * 0.5, 0.0028 if rr < R else 0.0036, hexc('#3f7a55' if rr < R else '#9aa3b2'))
-    axes = inside & ((np.abs(dx) < SP / 2) | (np.abs(dy) < SP / 2))
-    g.put(axes & ((g.i + g.j) % 2 == 0), 0.0026, hexc('#3f7a55'))
-    # sweep: bright leading edge, a long fading tail behind it
-    s0 = math.radians(-35)
-    behind = np.mod(s0 - a, 2 * math.pi)
-    tail = np.exp(-behind / 1.8) * inside
-    clutter = 0.6 + 0.4 * noise(g.u * 14, g.v * 14, oct=2)
-    I = tail * clutter * sst(0.0, 0.08, d)
-    g.grow(I, ramp([(0, '#103a22'), (0.6, GREEN), (1, '#d8ffe8')], I), hi=RMAX * 0.95)
-    edge = inside & (np.minimum(behind, 2 * math.pi - behind) * d < SP * 0.7) & (behind < 1)
-    g.put(edge, RMAX * 0.9, hexc('#d8ffe8'))
-    # land returns: blobs in the swept area
-    land = (noise(g.u * 5 + 9, g.v * 5 + 2, oct=3) > 0.56) & inside & (d > 0.15)
-    g.grow(land * (0.4 + 0.6 * tail), ramp([(0, '#2a7a4a'), (1, '#e0fff0')], tail), hi=RMAX * 0.9)
-    c = Canvas(W, H, g, bloom=[(X, Y, 0.45, '#0e2a1a', 0.6)])
-    c.dots(glow=0.65)
-    # contacts: rings and short heading lines
-    for (r_, an, col, hd) in [(0.27, -0.55, GREEN, 0.8), (0.18, -1.1, GREEN, 2.4), (0.36, -0.2, RED, 3.4), (0.12, 0.6, GREEN, 1.6)]:
-        x, y = snap(X + r_ * math.cos(an), Y + r_ * math.sin(an))
-        c.ring(x, y, 0.008, col, 1.0, halo=0.35); c.ring(x, y, 0.02, col, 0.45); c.ring(x, y, 0.032, col, 0.18)
-        c.stroke(c.seg(x, y, x + 0.03 * math.cos(hd), y + 0.03 * math.sin(hd)), 0.0006, col, 0.7)
-    c.finish(out)
-
-
 def ball(g, x, y, R, stops, cool='#6f8cff', tex=0.0, L=(-0.62, -0.58, 0.30)):
     """The Dot Orbit planet: dots grow with the light, a cool bounce light on the dark limb."""
     dx, dy = (g.u - x) / R, (g.v - y) / R; d2 = dx * dx + dy * dy; inside = d2 < 1
@@ -405,86 +370,225 @@ def skyline(W, H, out):
     c.finish(out)
 
 
+
+def radar(W, H, out):
+    """A radar scope: metal bezel with bearing ticks, range rings, a fading sweep, coastline and weather
+    returns, and contacts with their track history."""
+    g = Grid(W / H)
+    GREEN, RED, AMBER = '#39ff88', '#ff4d6d', '#ffb020'
+    X, Y, R = 0.26, 0.50, 0.40
+    dx, dy = g.u - X, g.v - Y; d = np.hypot(dx, dy); a = np.arctan2(dy, dx)
+    inside = d < R
+    light = np.clip(0.55 - 0.45 * (dx * 0.7 + dy * 0.7) / np.maximum(d, 1e-4), 0, 1)
+    # bezel: lit metal band with bolts
+    bez = (d >= R * 1.03) & (d < R * 1.16)
+    bt = (d - R * 1.03) / (R * 0.13)
+    bl = np.clip(light * (0.45 + 0.55 * np.sin(bt * math.pi)), 0, 1)
+    g.put(bez, 0.0014 + (RMAX - 0.0014) * bl, ramp(WHITE_BALL, bl))
+    g.rad = np.where((d >= R * 1.16) & (d < R * 1.24), g.rad * 0.45, g.rad)
+    g.put(inside, 0.0021, hexc('#143020'))                                   # phosphor screen
+    # range rings (outer solid, inner dashed) and bearing lines every 30 degrees
+    g.put(np.abs(d - R) < SP * 0.5, 0.0034, hexc('#6fbf8a'))
+    for rr in (0.1, 0.2, 0.3):
+        g.put((np.abs(d - rr) < SP * 0.5) & (np.mod(a * rr * 60, 2) < 1.2), 0.0028, hexc('#3f7a55'))
+    for k in range(12):
+        b = k * math.pi / 6
+        on = inside & (np.abs(-dx * math.sin(b) + dy * math.cos(b)) < SP * 0.5) & (dx * math.cos(b) + dy * math.sin(b) > 0.03)
+        g.put(on & ((g.i + g.j) % 2 == 0), 0.0024 if k % 3 else 0.0028, hexc('#2f6a45' if k % 3 else '#3f7a55'))
+    # sweep
+    s0 = math.radians(-35)
+    behind = np.mod(s0 - a, 2 * math.pi)
+    tail = np.exp(-behind / 1.8) * inside
+    clutter = 0.55 + 0.45 * noise(g.u * 16, g.v * 16, oct=2)
+    I = tail * clutter * sst(0.0, 0.06, d) * 0.85
+    g.grow(I, ramp([(0, '#103a22'), (0.6, GREEN), (1, '#d8ffe8')], I), hi=RMAX * 0.9)
+    # coastline: land filled in a checker, its edge drawn bright
+    n = noise(g.u * 4 + 9, g.v * 4 + 2, oct=4)
+    land = (n > 0.55) & inside & (d > 0.08)
+    coast = land & ~((np.roll(land, 1, 0) & np.roll(land, -1, 0) & np.roll(land, 1, 1) & np.roll(land, -1, 1)))
+    fill = land & ~coast & ((g.i + g.j) % 2 == 0)
+    g.put(fill, RMAX * (0.3 + 0.4 * tail), ramp([(0, '#1f5a36'), (1, '#9affc4')], tail))
+    g.put(coast, RMAX * (0.45 + 0.5 * tail), ramp([(0, '#3f9a62'), (1, '#e0fff0')], tail))
+    # a weather cell in amber
+    wx, wy = X - 0.2, Y + 0.17
+    wd = np.hypot((g.u - wx) / 1.4, g.v - wy)
+    wI = np.clip(np.exp(-wd / 0.06) * (0.6 + 0.6 * noise(g.u * 12, g.v * 12, oct=3)) - 0.15, 0, 1) * inside
+    g.grow(wI, ramp([(0, '#5a3a08'), (0.4, AMBER), (0.8, '#ff5a2a'), (1, '#ffd0c0')], wI), hi=RMAX * 0.9)
+    # contacts with track history
+    contacts = [(0.27, -0.55, GREEN, 0.8), (0.18, -1.15, GREEN, 2.4), (0.25, -0.05, RED, 3.4), (0.12, 0.7, GREEN, 1.6), (0.31, 2.3, GREEN, -0.6)]
+    for r_, an, col, hd in contacts:
+        x, y = X + r_ * math.cos(an), Y + r_ * math.sin(an)
+        for k in range(1, 8):
+            j, i = g.cell(x - math.cos(hd) * SP * 1.6 * k, y - math.sin(hd) * SP * 1.6 * k)
+            if g.ok(j, i):
+                f = 1 - k / 8
+                g.rad[j, i] = max(g.rad[j, i], 0.0016 + 0.002 * f); g.col[j, i] = hexc(col) * (0.25 + 0.6 * f)
+    sel = contacts[0]
+    sx, sy = X + sel[0] * math.cos(sel[1]), Y + sel[0] * math.sin(sel[1])
+    g.path([(X, Y), (sx, sy)], '#8affb8', size=0.5, fade=lambda t: 0.3 + 0.5 * t)
+    c = Canvas(W, H, g, bloom=[(X, Y, 0.45, '#0e2a1a', 0.6), (wx, wy, 0.12, '#3a2008', 0.4)])
+    c.dots(glow=0.65)
+    # bearing ticks on the inside of the bezel
+    for k in range(72):
+        b = k * math.pi / 36; ln = 0.022 if k % 6 == 0 else 0.011
+        r0 = R * 1.015
+        c.stroke(c.seg(X + r0 * math.cos(b), Y + r0 * math.sin(b), X + (r0 - ln) * math.cos(b), Y + (r0 - ln) * math.sin(b)), 0.0006, '#9affc4', 0.7 if k % 6 == 0 else 0.4)
+    for r_, an, col, hd in contacts:
+        x, y = snap(X + r_ * math.cos(an), Y + r_ * math.sin(an))
+        if col == RED:                                                       # hostile: a diamond
+            s = 0.013
+            for p, q in (((x, y - s), (x + s, y)), ((x + s, y), (x, y + s)), ((x, y + s), (x - s, y)), ((x - s, y), (x, y - s))):
+                c.stroke(c.seg(*p, *q), 0.0007, col, 0.95)
+            c.ring(x, y, 0.004, col, 1.0, halo=0.4)
+        else:
+            c.ring(x, y, 0.008, col, 1.0, halo=0.35); c.ring(x, y, 0.02, col, 0.35)
+        c.stroke(c.seg(x, y, x + 0.035 * math.cos(hd), y + 0.035 * math.sin(hd)), 0.0006, col, 0.8)
+    # selection brackets
+    x, y = snap(sx, sy); s, l = 0.03, 0.01
+    for ex, ey in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        cx_, cy_ = x + ex * s, y + ey * s
+        c.stroke(c.seg(cx_, cy_, cx_ - ex * l, cy_), 0.0006, '#d8ffe8', 0.8)
+        c.stroke(c.seg(cx_, cy_, cx_, cy_ - ey * l), 0.0006, '#d8ffe8', 0.8)
+    for k in range(12):                                                      # bolts on the bezel
+        b = k * math.pi / 6 + math.pi / 12; rb = R * 1.095
+        c.ring(X + rb * math.cos(b), Y + rb * math.sin(b), 0.0028, '#c4cad4', 0.6)
+    c.finish(out)
+
+
 def station(W, H, out):
-    """A ring station over a planet's limb: halftone torus, solar wings, an atmosphere catching the sun."""
+    """A ring station over a planet's limb: halftone torus with lit windows, docking modules, double
+    solar wings, a visiting capsule on an orange approach orbit."""
     g = Grid(W / H)
     CYAN, ORANGE = '#2fd6ff', '#ff8a3d'
+    # planet: clouds, city lights on the night side, an atmosphere that catches the sun
     PX, PY, PR = -0.25, 1.78, 1.18
-    lam, inside, dx, dy, d2 = ball(g, PX, PY, PR, [(0, '#1a2030'), (0.5, '#4a6a90'), (0.85, '#b8d4f0'), (1, LIT)], tex=0.35, L=(-0.75, -0.6, 0.2))
+    lam, inside, dx, dy, d2 = ball(g, PX, PY, PR, [(0, '#121826'), (0.45, '#3d5f88'), (0.8, '#a9c8ea'), (1, LIT)], tex=0.0, L=(-0.75, -0.6, 0.2))
+    clouds = noise(g.u * 5 + 1, g.v * 14 + 3, oct=4)
+    cl = inside & (clouds > 0.55)
+    g.put(cl & (lam > 0.12), 0.0014 + (RMAX - 0.0014) * np.clip(lam * 1.15, 0, 1), ramp(WHITE_BALL, np.clip(lam * 1.2, 0, 1)))
+    land = noise(g.u * 3 + 7, g.v * 6 + 2, oct=4) > 0.55
+    city = inside & land & ~cl & (lam < 0.1) & (g.rng.random(g.u.shape) < 0.45)
+    g.put(city, RMAX * g.rng.uniform(0.25, 0.6, g.u.shape), hexc(ORANGE) * g.rng.uniform(0.5, 1, g.u.shape)[..., None])
     d = np.sqrt(d2)
     atm = (d >= 1) & (d < 1 + 1.3 * SP / PR)
     side = np.clip((g.u - PX) / PR, -1, 1)
     g.put(atm, RMAX * 0.6, ramp([(0, ORANGE), (0.45, '#ffd08a'), (0.55, CYAN), (1, '#1f6aa0')], 0.5 + 0.5 * side * 1.6))
     halo = (d >= 1 + 1.3 * SP / PR) & (d < 1 + 3 * SP / PR)
     g.put(halo, 0.0024, ramp([(0, '#7a3a1a'), (0.5, '#1f4a6a'), (1, '#16283a')], 0.5 + 0.5 * side * 1.6))
-    CX, CY = 0.36, 0.30
-    th = math.radians(-16); ca, sa = math.cos(th), math.sin(th); K = 0.38; Rr, wr = 0.2, 0.026
+    # the station
+    CX, CY = 0.34, 0.30
+    th = math.radians(-16); ca, sa = math.cos(th), math.sin(th); K = 0.4; Rr, wr = 0.235, 0.036
+    maj = (ca, -sa); up = (-sa, -ca)
+    def to_scr(a, b): return CX + a * maj[0] + b * up[0], CY + a * maj[1] + b * up[1]
     ex_, ey_ = g.u - CX, g.v - CY
     xd = ex_ * ca - ey_ * sa; yd = (ex_ * sa + ey_ * ca) / K; rd = np.hypot(xd, yd); ang = np.arctan2(yd, xd)
     ringm = np.abs(rd - Rr) < wr
     seg = np.mod(ang * 16 / (2 * math.pi), 1) < 0.86
-    rl = np.clip(0.55 - 0.45 * xd / Rr * 0.8 + 0.25 * (np.abs(rd - Rr) / wr < 0.4), 0, 1) * np.where(seg, 1, 0.35)
+    rl = np.clip(0.62 - 0.22 * xd / Rr - 0.15 * yd / Rr + 0.25 * (np.abs(rd - Rr) / wr < 0.45), 0.25, 1) * np.where(seg, 1, 0.4)
     rcol = ramp(WHITE_BALL, rl); rrad = 0.0015 + (RMAX - 0.0015) * rl
     front = yd > 0
-    g.put(ringm & ~front, rrad * 0.85, rcol * 0.8)
-    maj = (ca, -sa); up = (-sa, -ca)
-    def to_scr(a, b): return CX + a * maj[0] + b * up[0], CY + a * maj[1] + b * up[1]
-    # a truss through the hub along the ring's long axis, solar wings at both ends
+    g.put(ringm & ~front, rrad * 0.8, rcol * 0.75)
+    # truss with nodes, two solar wings per side
     for sgn in (1, -1):
-        e = to_scr(0.36 * sgn, 0)
-        g.path([to_scr(0.03 * sgn, 0), e], '#c4cad4', size=0.6)
-        pa = (g.u - e[0]) * maj[0] + (g.v - e[1]) * maj[1]; pb = (g.u - e[0]) * up[0] + (g.v - e[1]) * up[1]
-        wing = (np.abs(pa) < 0.032) & (np.abs(pb) > 0.012) & (np.abs(pb) < 0.15)
-        frame = np.mod((np.abs(pb) - 0.012) / 0.138 * 5, 1) < 0.18
-        lit = np.clip(0.75 + pb * 2.5 - pa * 4, 0.2, 1)
-        g.put(wing & ~frame, RMAX * (0.5 + 0.35 * lit), ramp([(0, '#0f2a6a'), (0.6, '#2a6cff'), (1, '#8fc4ff')], lit))
-        g.put(wing & frame, 0.0024, hexc('#8a92a2'))
-    # spokes
-    for t in (math.pi / 4, 3 * math.pi / 4, 5 * math.pi / 4, 7 * math.pi / 4):
-        xa, ya = Rr * math.cos(t), Rr * math.sin(t) * K
-        g.path([(CX, CY), (CX + xa * ca + ya * sa, CY - xa * sa + ya * ca)], '#9aa3b2', size=0.55)
-    ball(g, CX, CY, 0.04, WHITE_BALL)
+        pts = [to_scr(0.03 * sgn, 0), to_scr(0.47 * sgn, 0)]
+        g.path(pts, '#aab2c0', size=0.55)
+        for k in range(2, 15, 3):
+            j, i = g.cell(*to_scr(sgn * k * 0.031, 0))
+            if g.ok(j, i): g.rad[j, i] = RMAX * 0.75; g.col[j, i] = hexc(LIT)
+        for wc in (0.33, 0.43):
+            e = to_scr(wc * sgn, 0)
+            pa = (g.u - e[0]) * maj[0] + (g.v - e[1]) * maj[1]; pb = (g.u - e[0]) * up[0] + (g.v - e[1]) * up[1]
+            wing = (np.abs(pa) < 0.032) & (np.abs(pb) > 0.014) & (np.abs(pb) < 0.14)
+            frame = (np.mod((np.abs(pb) - 0.014) / 0.126 * 5, 1) < 0.16) | (np.abs(pa) > 0.027)
+            lit = np.clip(0.7 + pb * 2.2 - pa * 3, 0.15, 1) * (0.85 + 0.15 * ((g.i + g.j) % 2))
+            g.put(wing & ~frame, RMAX * (0.45 + 0.4 * lit), ramp([(0, '#0d2460'), (0.55, '#2a6cff'), (1, '#9fd0ff')], lit))
+            g.put(wing & frame, 0.0022, hexc('#7a8292'))
+    # modules along the axis, with radiators and docking ports
+    ports = []
+    for sgn, ln in ((1, 0.16), (-1, 0.12)):
+        e0 = to_scr(0, 0.035 * sgn); e1 = to_scr(0, ln * sgn)
+        pa = (g.u - CX) * maj[0] + (g.v - CY) * maj[1]; pb = ((g.u - CX) * up[0] + (g.v - CY) * up[1]) * sgn
+        mod = (np.abs(pa) < 0.022) & (pb > 0.03) & (pb < ln)
+        ml = np.clip(0.75 - pa / 0.022 * 0.5 - 0.15 * (np.mod(pb / 0.04, 1) < 0.2), 0, 1)
+        g.put(mod, 0.0014 + (RMAX - 0.0014) * ml, ramp(WHITE_BALL, ml))
+        rad_ = (np.abs(pa) > 0.022) & (np.abs(pa) < 0.075) & (np.abs(pb - ln * 0.55) < 0.012)
+        g.put(rad_, RMAX * 0.55, hexc('#dfe6ee'))
+        ports.append(snap(*to_scr(0, (ln + 0.008) * sgn)))
+    ball(g, CX, CY, 0.045, WHITE_BALL)
     g.put(ringm & front, rrad, rcol)
-    lights = ringm & front & ~seg & (g.rng.random(g.u.shape) < 0.5)
+    win = ringm & front & seg & (np.abs(rd - Rr) < wr * 0.3) & (g.i % 2 == 0)
+    g.put(win, RMAX * 0.5, hexc('#ffd9a0'))
+    lights = ringm & ~seg & (g.rng.random(g.u.shape) < 0.5)
     g.put(lights, RMAX * 0.55, hexc(ORANGE))
+    # a visiting capsule on an orange approach orbit
+    VX, VY = CX + 0.3, CY + 0.31
+    ball(g, VX, VY, 0.02, WHITE_BALL)
+    pts = []
+    for t in np.linspace(0.0, 1.0, 120):
+        bx, by = ports[1]
+        pts.append((VX + (bx - VX) * t + math.sin(t * math.pi) * 0.06, VY + (by - VY) * t + math.sin(t * math.pi) * 0.05))
+    g.path(pts[3:-8], ORANGE, size=0.75, fade=lambda t: 0.9 - 0.6 * t)
     st = (g.rng.random(g.u.shape) < 0.012) & ~inside & (d > 1.05) & (g.rad < 0.0025)
     g.put(st, RMAX * g.rng.uniform(0.2, 0.45, g.u.shape), hexc(LIT) * g.rng.uniform(0.4, 0.9, g.u.shape)[..., None])
-    c = Canvas(W, H, g, bloom=[(CX, CY, 0.4, '#16203a', 0.55), (PX - 0.6, 0.62, 0.35, '#5a2a10', 0.35), (0.6, 0.62, 0.4, '#0f3a5a', 0.35)])
+    c = Canvas(W, H, g, bloom=[(CX, CY, 0.45, '#16203a', 0.55), (PX - 0.6, 0.62, 0.35, '#5a2a10', 0.35), (0.6, 0.62, 0.4, '#0f3a5a', 0.35)])
     c.dots(glow=0.6)
+    for x, y in ports:
+        c.ring(x, y, 0.007, ORANGE, 0.9, halo=0.2)
+    x, y = snap(VX, VY); c.ring(x, y, 0.032, ORANGE, 0.5); c.ring(x, y, 0.046, ORANGE, 0.2)
     c.finish(out)
 
 
 def turbine(W, H, out):
-    """A jet engine fan, head on: halftone blades, a spiral-marked spinner, a hot accent lip."""
+    """A jet engine fan, head on: halftone blades with bright leading edges, stator vanes glowing behind
+    them, a spiral spinner, bolt rings and a ring of fasteners on the cowl."""
     g = Grid(W / H)
     ORANGE, CYAN = '#ff6b4a', '#2fd6ff'
-    X, Y, R = 0.30, 0.50, 0.37
+    X, Y, R = 0.30, 0.50, 0.36
+    aw = W / H / 2
     dx, dy = g.u - X, g.v - Y; d = np.hypot(dx, dy); r = d / R; th = np.arctan2(dy, dx)
     light = np.clip(0.55 - 0.45 * (dx * 0.7 + dy * 0.7) / np.maximum(d, 1e-4), 0, 1)
-    cowl = (r >= 1.03) & (r < 1.2)
-    ct = (r - 1.03) / 0.17
-    cl = np.clip(light * (0.55 + 0.45 * np.sin(ct * math.pi)), 0, 1)
+    # cowl with a specular sweep and a ring of fasteners
+    cowl = (r >= 1.03) & (r < 1.22)
+    ct = (r - 1.03) / 0.19
+    spec = np.exp(-((th + 2.3) / 0.35) ** 2) * np.exp(-((ct - 0.45) / 0.25) ** 2)
+    cl = np.clip(light * (0.5 + 0.5 * np.sin(ct * math.pi)) + spec * 0.6, 0, 1)
     g.put(cowl, 0.0014 + (RMAX - 0.0014) * cl, ramp(WHITE_BALL, cl))
+    bolts = cowl & (np.abs(ct - 0.78) < 0.06) & (np.mod(th * 40 / (2 * math.pi), 1) < 0.3)
+    g.put(bolts, RMAX * 0.5, hexc('#e6ebf2') * (0.5 + 0.5 * light)[..., None])
     lip = (r >= 0.985) & (r < 1.03)
     g.put(lip, RMAX * 0.65, ramp([(0, '#7a2a1a'), (1, ORANGE)], 0.4 + 0.6 * light))
-    g.rad = np.where((r >= 1.2) & (r < 1.3), g.rad * 0.45, g.rad)
+    g.rad = np.where((r >= 1.22) & (r < 1.32), g.rad * 0.45, g.rad)
+    clear = (r >= 0.955) & (r < 0.985)
+    g.put(clear, 0.0012, hexc('#0b1218'))
+    # behind the blades: stator vanes (opposite twist) lit cyan from inside
     N = 18
-    blades = (r >= 0.2) & (r < 0.985)
+    blades = (r >= 0.24) & (r < 0.955)
     ph = np.mod((th + 1.1 * r) * N / (2 * math.pi), 1)
-    on = ph < 0.6
-    t = ph / 0.6
-    bl = np.clip(((1 - t) ** 0.7 * 0.75 + 0.15) * (0.55 + 0.6 * light) * (0.6 + 0.5 * r), 0, 1)
-    g.put(blades & on, 0.0013 + (RMAX - 0.0013) * bl, ramp(WHITE_BALL, bl))
+    on = ph < 0.58
+    sph = np.mod((th - 0.6 * r) * 34 / (2 * math.pi), 1)
     gap = blades & ~on
-    gi = np.clip((1 - r) * 0.9, 0, 1) * (0.5 + 0.5 * np.sin((1 - ph) * math.pi))
-    g.put(gap, 0.0012 + RMAX * 0.5 * gi, ramp([(0, '#0b1820'), (0.6, '#0f5a7a'), (1, CYAN)], gi))
-    spin = r < 0.2
-    z = np.sqrt(np.clip(1 - (r / 0.2) ** 2, 0, 1))
-    sl = np.clip(0.3 + 0.6 * light * z + 0.2 * z, 0, 1)
-    mark = np.mod((th + r * 22) / (2 * math.pi), 1) < 0.5
+    gi = np.clip((1.05 - r) * 0.9, 0, 1) * (0.45 + 0.55 * np.sin((1 - (ph - 0.58) / 0.42) * math.pi))
+    vane = sph < 0.3
+    g.put(gap, 0.0012 + RMAX * 0.45 * gi, ramp([(0, '#081418'), (0.6, '#0f5a7a'), (1, CYAN)], gi))
+    g.put(gap & vane, 0.0016 + RMAX * 0.35 * (0.4 + 0.6 * gi), ramp([(0, '#1a2a33'), (1, '#7fb8c8')], gi))
+    # blades: bright leading edge, shading across the chord and along the span
+    t = ph / 0.58
+    bl = np.clip(((1 - t) ** 0.5 * 0.75 + 0.3) * (0.6 + 0.55 * light) * (0.6 + 0.5 * r), 0, 1)
+    g.put(blades & on, 0.0013 + (RMAX - 0.0013) * bl, ramp(WHITE_BALL, bl))
+    lead = blades & on & (t < 0.08) & (r > 0.4) & (light > 0.4)
+    g.put(lead, RMAX * 0.95, hexc(LIT) * (0.75 + 0.25 * light)[..., None])
+    # spinner with a spiral mark, and a bolt circle around it
+    spin = r < 0.215
+    z = np.sqrt(np.clip(1 - (r / 0.215) ** 2, 0, 1))
+    sl = np.clip(0.25 + 0.65 * light * z + 0.2 * z, 0, 1)
+    mark = np.mod((th + r * 24) / (2 * math.pi), 1) < 0.5
     g.put(spin, 0.0013 + (RMAX - 0.0013) * sl, np.where(mark[..., None], ramp(WHITE_BALL, sl), ramp([(0, '#1a1e26'), (1, '#4d5464')], sl)))
-    c = Canvas(W, H, g, bloom=[(X, Y, 0.5, '#0f2a3a', 0.6), (X, Y, 0.15, '#0f4a5a', 0.3)])
+    ring_ = (r >= 0.215) & (r < 0.24)
+    g.put(ring_, 0.0016, hexc('#14181f'))
+    g.put(ring_ & (np.mod(th * 24 / (2 * math.pi), 1) < 0.35), RMAX * 0.45, hexc('#c4cad4') * (0.5 + 0.5 * light)[..., None])
+    c = Canvas(W, H, g, bloom=[(X, Y, 0.5, '#0f2a3a', 0.6), (X, Y, 0.2, '#0f4a5a', 0.35)])
     c.dots(glow=0.6)
+    c.ring(X, Y, R * 1.22, '#9aa3b2', 0.25)
     c.finish(out)
 
 
