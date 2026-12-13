@@ -66,6 +66,9 @@ elif command -v apt    >/dev/null; then alias up='sudo apt update && sudo apt up
 # Syntax highlighting must load last
 plugin zsh-syntax-highlighting
 
+# Bazzite aliases fastfetch to its own config; when you have one of your own (Rice Studio > Fetch), use yours
+[[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/fastfetch/config.jsonc ]] && unalias fastfetch 2>/dev/null
+
 # system info on login shells: rice-fetch (Rice Studio → Fetch, animated logo) if set up, else fastfetch
 if [[ -o login && $SHLVL -le 2 ]]; then
   if command -v rice-fetch >/dev/null && [[ -f ${XDG_DATA_HOME:-$HOME/.local/share}/rice-studio/fetch/anim.json ]]; then rice-fetch

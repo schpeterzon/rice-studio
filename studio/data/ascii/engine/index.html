@@ -8,6 +8,7 @@
 html,body{margin:0;background:#000;overflow:hidden}
 #stage{position:fixed;inset:0;background:#000;overflow:hidden;cursor:crosshair}
 #stage.idle{cursor:none}
+#stage.wall,#stage.wall.idle{cursor:default}   /* as a wallpaper the page never owns the cursor */
 canvas{display:block;width:100%;height:100%}
 #hud{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100% - 32px);font:12px/1 ui-monospace,"DejaVu Sans Mono",monospace;color:#bbb;background:rgba(8,8,12,.78);border:1px solid #2a2a30;border-radius:10px;padding:5px;transition:opacity .5s;backdrop-filter:blur(6px)}
 #hud button{font:inherit;color:#aaa;background:transparent;border:1px solid transparent;border-radius:6px;padding:6px 9px;cursor:pointer}
@@ -822,11 +823,12 @@ if (ANIM_SRC) {
       const a = this.a, buf = cbuf; if (!a) return;
       const fr = Math.floor(t * a.fps) % a.frames, base = fr * a.cols * a.rows * 3, px = this.px;
       const s = Math.max(cols / a.cols, rows / a.rows), ox = (cols - a.cols * s) / 2, oy = (rows - a.rows * s) / 2;
-      const R = 12 + A * 10, rp = ripples.filter(r => now - r.t < 2.5), gain = a.gain || 1.25;
+      const rp = ripples.filter(r => now - r.t < 2.5), gain = a.gain || 1.25, tr = this.trail || (this.trail = []);
+      if (M.speed > 3 && now - (tr.last || 0) > .08) { tr.push({ x: M.x, y: M.y, t: now }); tr.last = now; }   // the pointer drags through the picture like water
+      while (tr.length && now - tr[0].t > 1.6) tr.shift();
       for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
         let sx = x, sy = y, boost = 0;
-        const dx = x - M.x, dy = (y - M.y) * AR, d = Math.hypot(dx, dy);
-        if (d < R) { const f = 1 - d / R, k = 1 - .45 * f * f; sx = M.x + dx * k; sy = M.y + dy * k / AR; boost = f * .3; }   // magnifying lens
+        for (const r of tr) { const age = now - r.t, rad = age * 22, ex = x - r.x; if (ex > rad + 6 || ex < -rad - 6) continue; const ey = (y - r.y) * AR, e = Math.hypot(ex, ey) + .001, w = e - rad; if (w * w > 40) continue; const amp = 1.4 * Math.exp(-age * 2.2) * Math.exp(-w * w / 10); sx += ex / e * amp; sy += ey / e * amp / AR; boost += amp * .06; }
         for (const r of rp) { const ex = x - r.x, ey = (y - r.y) * AR, e = Math.hypot(ex, ey) + .001, age = now - r.t, w = e - age * 40, amp = 3 * Math.exp(-age * 1.5) * Math.exp(-w * w / 30); sx += ex / e * amp; sy += ey / e * amp / AR; boost += amp * .08; }
         const u = Math.floor((sx - ox) / s), v = Math.floor((sy - oy) / s);
         if (u < 0 || v < 0 || u >= a.cols || v >= a.rows) continue;
@@ -864,7 +866,8 @@ function draw(s) {
 // ---------- HUD ----------
 const hud = document.getElementById('hud'), tip = document.getElementById('tip');
 let cur = Math.max(0, scenes.findIndex(s => s.name.toLowerCase() === (P.get('scene') || (ANIM_SRC ? 'media' : '')).toLowerCase()));
-let hudOff = P.get('hud') === '0', autoSec = +P.get('auto') || 0, autoAt = 0, uiAt = 0, tipT;
+const WALL = P.get('hud') === '0'; if (WALL) stage.classList.add('wall');
+let hudOff = WALL, autoSec = +P.get('auto') || 0, autoAt = 0, uiAt = 0, tipT;
 function flash(msg) { tip.textContent = msg; tip.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tip.style.opacity = 0, 2200); }
 function btn(label, fn) { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; hud.append(b); return b; }
 const sb = scenes.map((s, i) => btn(`${i + 1} ${s.name}`, () => go(i)));
@@ -908,7 +911,7 @@ function frame(ms) {
   readAudio();
   if (autoSec && t - autoAt > autoSec) go(cur + 1);
   const showUi = !hudOff && t - uiAt < 2.5;
-  hud.classList.toggle('hide', !showUi); stage.classList.toggle('idle', !showUi && !idle);
+  hud.classList.toggle('hide', !showUi); if (!WALL) stage.classList.toggle('idle', !showUi && !idle);
   const s = scenes[cur];
   const want = s.fs ? Math.max(6, Math.round(FS0 * s.fs)) : (s.ownFS || FS0);
   if (want !== FS) { FS = want; resize(); }
