@@ -62,8 +62,9 @@ def live_cmd(argv):
         return 0
     cmd = argv[0]
     if cmd == "install":
+        changed = not (live.plugin_installed() and live.plugin_current())
         live.install_plugin()
-        if any(v.get("plugin") == live.PLUGIN_ID for v in live.current().values()):
+        if changed and any(v.get("plugin") == live.PLUGIN_ID for v in live.current().values()):
             print("The live wallpaper is in use: restart Plasma to load the update "
                   "(systemctl --user restart plasma-plasmashell, or log out and back in).")
         return 0

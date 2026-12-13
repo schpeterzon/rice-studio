@@ -205,6 +205,14 @@ On first launch Rice Studio saves your current desktop as **“My desktop (origi
 
 Everything is per user: the app goes to `~/.local/share/rice-studio` and `~/.local/bin/rice-studio`. The login shell is never changed; kitty starts zsh, so CachyOS's default fish or Bazzite's bash stay as they are.
 
+### Updates
+
+Rice Studio checks GitHub when it starts and shows a banner when the branch it was installed from has new commits. **Update…** lists the changes, installs them and offers to restart the app. You can also check from the menu (**Check for updates**), turn the check at start off there, or run .
+
+- It works through the git checkout you installed from (the folder  ran in), using the credentials git already has, so it also works while the repository is private.
+- A clean checkout is fast-forwarded and reinstalled. If it has local changes, the new version is exported to a temporary folder and installed from there, and your checkout is left as it is.
+- Presets, restore points and settings are kept. If the live wallpaper plugin changed, Plasma loads it after a restart (or logging out and back in).
+
 <details>
 <summary><b>Manual install (CachyOS / Arch)</b></summary>
 
@@ -237,6 +245,7 @@ rice-studio restore-points          list restore points
 rice-studio live …                  live ASCII wallpapers (rice-studio live help)
 rice-studio ascii convert FILE      picture / GIF / video → ASCII animation
 rice-studio fetch …                 fastfetch logo, animation and info lines
+rice-studio update [--check]        update from GitHub (or only check)
 rice-fetch                          fastfetch with the animated logo
 ```
 
