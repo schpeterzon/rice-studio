@@ -62,11 +62,13 @@ Wallpaper for each screen, colours, icons, cursor, window corners, palette, prom
 <p>
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/studio/editor-still.webp">
-  <img src="docs/studio/editor.webp" width="100%" alt="The editor: one click on a ready-made look changes wallpaper, terminal, prompt and fetch at once. Then a palette and a wallpaper are picked on the right, and the two monitors and the terminal on the left follow">
+  <img src="docs/studio/editor.webp" width="100%" alt="The editor: one click on a ready-made look changes wallpaper, terminal, prompt and fetch at once. Then a palette and a wallpaper are picked on the right, and the two monitors and the terminal on the left follow. Last, one switch turns the panel and windows light, then dark again">
 </picture>
 </p>
 
 **In a hurry?** Depths, Energy, Hell, Neptune and Glass are ready-made looks. Each is a wallpaper, a terminal, a prompt and a fetch that belong together. One click in *Customize → Look* puts all four in your preset. Its colours, icons and panels stay as they are.
+
+**Light or dark?** One switch on the same page turns colour scheme, panels, icons and window borders together. Once applied, open windows follow, KDE and GTK alike. Wallpaper and terminal stay as they are.
 
 ### Sixteen palettes, or your own
 
@@ -365,7 +367,7 @@ rice-studio/
 ├── studio/                 Rice Studio (Python, GTK 4, libadwaita)
 │   ├── ricestudio/         core.py (presets, restore points) · render.py (previews) · app.py
 │   │                       live.py · asciiart.py · fetch.py · app_ascii.py
-│   │                       looks.py (ready-made looks, fetch logos and fonts)
+│   │                       looks.py (ready-made looks, fetch logos and fonts) · lightdark.py
 │   ├── data/ascii/         engine/ (draws the scenes) · plasma/ (the wallpaper plugin)
 │   ├── data/fetch/         logos/ · fonts/ (for the ready-made fetches)
 │   ├── bin/                rice-studio (app and command line) · rice-fetch

@@ -1066,8 +1066,11 @@ def _theme_candidates(kind, name):
                 ("/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu")]
     return out
 
+def theme_path(kind, name):
+    return next((c for c in _theme_candidates(kind, name) if c.exists()), None)
+
 def theme_installed(kind, name):
-    return any(c.exists() for c in _theme_candidates(kind, name))
+    return theme_path(kind, name) is not None
 
 def preset_needs(preset, layout=True):
     """(kind, name) of every theme and widget the preset uses."""
@@ -1219,14 +1222,7 @@ def apply_theme(d, log):
     if d.get("plasma_style") and d["plasma_style"] != cur["plasma_style"]:
         run(["plasma-apply-desktoptheme", d["plasma_style"]])
         log(f"Plasma style: {d['plasma_style']}")
-    if d.get("colorscheme"):
-        if d.get("accent"):
-            kwrite("kdeglobals", ["General"], "AccentColor", d["accent"])
-            kwrite("kdeglobals", ["General"], "LastUsedCustomAccentColor", d["accent"])
-        else:
-            kwrite("kdeglobals", ["General"], "AccentColor", None)
-        _apply_scheme(d["colorscheme"])
-        log(f"Colour scheme: {d['colorscheme']}" + (f" with accent {d['accent']}" if d.get("accent") else ""))
+    # icons before colours: the panel and open windows only redraw their icons when the colours change
     if d.get("icons") and d["icons"] != cur["icons"]:
         helper = next((p for p in ("/usr/libexec/plasma-changeicons", "/usr/lib/plasma-changeicons", "/usr/lib64/libexec/plasma-changeicons",
                                           "/usr/lib/x86_64-linux-gnu/libexec/plasma-changeicons") if Path(p).exists()), None)
@@ -1235,6 +1231,14 @@ def apply_theme(d, log):
         else:
             kwrite("kdeglobals", ["Icons"], "Theme", d["icons"])
         log(f"Icons: {d['icons']}")
+    if d.get("colorscheme"):
+        if d.get("accent"):
+            kwrite("kdeglobals", ["General"], "AccentColor", d["accent"])
+            kwrite("kdeglobals", ["General"], "LastUsedCustomAccentColor", d["accent"])
+        else:
+            kwrite("kdeglobals", ["General"], "AccentColor", None)
+        _apply_scheme(d["colorscheme"])
+        log(f"Colour scheme: {d['colorscheme']}" + (f" with accent {d['accent']}" if d.get("accent") else ""))
     if d.get("cursor") and d["cursor"] != cur["cursor"]:
         run(["plasma-apply-cursortheme", d["cursor"]])
         log(f"Cursor: {d['cursor']}")
@@ -1501,8 +1505,9 @@ def _apply_fetch(preset, log, undo=False):
 
 def missing_parts(preset):
     """Parts this preset has nothing saved for: applying it leaves them as they are."""
-    d = preset.data
-    return {p for p, saved in (("layout", (d.get("layout") or {}).get("captured")), ("fetch", d.get("fetch"))) if not saved}
+    d, k = preset.data, preset.data["desktop"]
+    panels = (d.get("layout") or {}).get("captured") or (k.get("global_theme") and k.get("global_layout"))
+    return {p for p, saved in (("layout", panels), ("fetch", d.get("fetch"))) if not saved}
 
 def apply(preset, parts=None, log=print, restore_point=True):
     parts = set(parts or PARTS)

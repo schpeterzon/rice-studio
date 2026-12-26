@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import app_ascii, core, fetch, looks, palettes, render, skin, update
+from . import app_ascii, core, fetch, lightdark, looks, palettes, render, skin, update
 
 APP_ID = "dev.rice.Studio"
 
@@ -442,6 +442,13 @@ class Editor(Adw.NavigationPage):
         self.look_cards = {k: app_ascii.FetchCard(L["name"], L["about"], lambda k=k: self._use_look(k)) for k, L in looks.LOOKS.items()}
         g.add(app_ascii.card_box(self.look_cards.values()))
         self.look_page.add(g)
+        g = self.mode_group = Adw.PreferencesGroup(title="Light or dark")
+        self.mode = Adw.ToggleGroup(homogeneous=True)
+        self.mode.add(Adw.Toggle(label="Light", icon_name="weather-clear-symbolic", name="light"))
+        self.mode.add(Adw.Toggle(label="Dark", icon_name="weather-clear-night-symbolic", name="dark"))
+        self.mode.connect("notify::active-name", lambda *_: self._set_mode(self.mode.get_active_name()))
+        g.add(self.mode)
+        self.look_page.add(g)
         self._draw_looks()
         self._mark_look()
         self._fill_look()
@@ -461,6 +468,26 @@ class Editor(Adw.NavigationPage):
         now = looks.current_look(self.work.data)
         for k, card in self.look_cards.items():
             card.select(k == now)
+
+    def _mark_mode(self):
+        mode = lightdark.mode(self.work.data["desktop"])
+        self.mode.set_active_name(mode)
+        # both texts wrap into the same number of lines, so the switch doesn't move under the mouse
+        self.mode_group.set_description(("Switches the colour scheme, panels, icons and window borders together. " if mode else
+                                         "This preset isn't clearly light or dark. One click makes all parts match. ") +
+                                        "Wallpaper, terminal, accent and cursor stay as they are.")
+
+    def _set_mode(self, to):
+        d = self.work.data["desktop"]
+        if to in (None, lightdark.mode(d)):   # set by _mark_mode, not by a click
+            return
+        if lightdark.switch(d, to):
+            self.changed(layout=True)
+            self._fill_look()
+            self._fill_layout()
+        else:
+            self.win.toast(f"No {to} colour scheme is installed")
+            self._mark_mode()
 
     def _use_look(self, key):
         d = self.work.data
@@ -482,10 +509,13 @@ class Editor(Adw.NavigationPage):
         g = Adw.PreferencesGroup(title="Colours", description="The colour scheme paints windows and panels; the accent is used for highlights.")
         schemes = core.color_schemes()
         items = sorted(((k, v["name"]) for k, v in schemes.items()), key=lambda x: x[1].lower())
-        def set_scheme(v):
-            d["colorscheme"] = v
-            self.changed()
-        self._combo(g, "Colour scheme", items, d.get("colorscheme"), set_scheme)
+        def setter(key):
+            def f(v):
+                d[key] = v
+                self._mark_mode()
+                self.changed()
+            return f
+        self._combo(g, "Colour scheme", items, d.get("colorscheme"), setter("colorscheme"))
         acc_sw = Adw.SwitchRow(title="Custom accent colour", subtitle="Off = use the colour scheme's own accent",
                                active=bool(d.get("accent")))
         g.add(acc_sw)
@@ -501,11 +531,6 @@ class Editor(Adw.NavigationPage):
 
         g2 = Adw.PreferencesGroup(title="Style", description="“Keep current” leaves that part exactly as it is on your desktop.")
         keep = [(None, "Keep current")]
-        def setter(key):
-            def f(v):
-                d[key] = v
-                self.changed()
-            return f
         self._combo(g2, "Plasma style", keep + [(s, s) for s in core.plasma_styles()], d.get("plasma_style"), setter("plasma_style"),
                     subtitle="Panels and popups. “default” = Breeze, follows the colour scheme")
         self._combo(g2, "Icons", keep + [(s, s) for s in core.icon_themes()], d.get("icons"), setter("icons"))
@@ -515,9 +540,9 @@ class Editor(Adw.NavigationPage):
         dec_items = keep + [((lib, th), nm) for lib, th, nm in decs]
         if cur and tuple(cur) not in [v for v, _ in dec_items]:
             dec_items.append((tuple(cur), cur[1].replace("__aurorae__svg__", "")))
-        self._combo(g2, "Window borders", dec_items, tuple(cur) if cur else None,
-                    lambda v: (d.__setitem__("decoration", list(v) if v else None), self.changed()))
+        self._combo(g2, "Window borders", dec_items, tuple(cur) if cur else None, lambda v: setter("decoration")(list(v) if v else None))
         self._add(page, g2)
+        self._mark_mode()
 
     def _global_theme_group(self, d):
         themes = core.global_themes()
