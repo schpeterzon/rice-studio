@@ -771,7 +771,7 @@ def capture_current(name, dest_root=PRESETS, description=""):
     data["terminal"]["move_opacity"] = moving_state()
     data["terminal"]["kwin_blur"] = blur_strength_state()
     data["terminal"]["wobbly"] = wobbly_state()
-    if corners_installed():
+    if corners_plugin():
         data["terminal"]["rounded"], data["terminal"]["radius"] = corners_state()
     else:
         data["terminal"].pop("rounded", None)
@@ -821,7 +821,7 @@ def kitty_conf(t, use_zsh):
         "disable_ligatures           cursor",
         f"window_padding_width        {t['padding']}",
         f"hide_window_decorations     {'no' if t.get('titlebar') else 'yes'}",
-        *kitty_border_lines(t),
+        *kitty_shape_lines(t),
         f"background_opacity          {t['opacity']}",
         "dynamic_background_opacity  yes",          # lets a reload change the opacity of windows already open
         f"background_blur             {t['blur']}",
@@ -1266,26 +1266,70 @@ def border_engine(t):
     'kitty' = kitty draws it (square, kitty only), None = no border."""
     if int(t.get("border", 0) or 0) <= 0:
         return None
-    return "effect" if (t.get("rounded") and corners_installed()) else "kitty"
+    return "effect" if (t.get("rounded") and corners_ready()) else "kitty"
 
-def kitty_border_lines(t):
-    c = t["colors"]
-    if border_engine(t) != "kitty":
-        return []
-    return ["draw_window_borders_for_single_window yes",
-            f"window_border_width         {int(t['border'])}px"]
+KITTY_SHAPE = ("draw_window_borders_for_", "window_border_width", "tab_bar_margin_")
 
-def corners_installed():
+def kitty_shape_lines(t):
+    """The kitty.conf lines that follow the window's shape: its own border, and tabs that keep clear of round corners."""
+    lines = []
+    if border_engine(t) == "kitty":
+        lines += ["draw_window_borders_for_single_window yes",
+                  f"window_border_width         {int(t['border'])}px"]
+    if t.get("rounded") and not t.get("titlebar"):
+        r = int(t.get("radius", 12)) * 0.75     # px to pt
+        lines += [f"tab_bar_margin_width        {max(t['padding'], r) / 2:g}",
+                  f"tab_bar_margin_height       {r / 8:g} 0",
+                  f"tab_bar_margin_color        {t['colors']['background']}"]
+    return lines
+
+def corners_plugin():
+    """The effect's file, or None when it isn't installed."""
     dirs = ["/usr/lib/qt6/plugins", "/usr/lib64/qt6/plugins", "/usr/lib/x86_64-linux-gnu/qt6/plugins",
             str(HOME / ".local/lib/qt6/plugins"), str(HOME / ".local/lib64/qt6/plugins")]
-    return any(Path(d, "kwin/effects/plugins", CORNERS_ID + ".so").exists() for d in dirs)
+    return next((so for so in (Path(d, "kwin/effects/plugins", CORNERS_ID + ".so") for d in dirs) if so.exists()), None)
+
+_corners = {}    # KWin's answer for each build of the effect: previews ask on every redraw
+
+def corners_status():
+    """(state, KWin version the effect was built for, KWin version installed). KWin only loads an effect built for
+    exactly its own version, so every KWin update stops this one until it is built again.
+    'missing', 'outdated' = needs that rebuild, 'relogin' = fits, but an older KWin is still running, 'ready'."""
+    so = corners_plugin()
+    if not so:
+        return "missing", "", ""
+    libs = (os.path.realpath(f"{d}/libkwin.so.6") for d in ("/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu"))
+    kwin = next((m[1] for m in (re.search(r"\.so\.(\d+\.[\d.]+)$", lib) for lib in libs) if m), "")
+    key = (so, so.stat().st_mtime_ns, kwin)
+    if key not in _corners:
+        m = re.search(rb"org\.kde\.kwin\.EffectPluginFactory(\d+\.[\d.]+)", so.read_bytes())
+        built = m[1].decode() if m else ""
+        works = run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectSupported", CORNERS_ID], 5).stdout.strip()
+        if works == "true" or not works and (built == kwin or not built or not kwin):    # no answer: go by the versions
+            state = "ready"
+        else:
+            state = "relogin" if built and built == kwin else "outdated"
+        _corners[key] = state, built, kwin
+    return _corners[key]
+
+def corners_ready():
+    return corners_status()[0] == "ready"
+
+def corners_problem():
+    """What keeps KWin from rounding corners, or '' when nothing does."""
+    state, built, kwin = corners_status()
+    versions = f"KWin {built}, but this system has {kwin}" if built and kwin else "another version of KWin"
+    return {"missing": "The Rounded Corners effect for KWin is not installed",
+            "outdated": f"The Rounded Corners effect was built for {versions}. It has to be built again",
+            "relogin": "The Rounded Corners effect starts after you log out and back in, an older KWin is still running",
+            }.get(state, "")
 
 def corners_state():
     on = kread("kwinrc", ["Plugins"], CORNERS_ID + "Enabled", "true") == "true"   # KWin runs it unless told not to
     try:
-        radius = int(float(kread("kwinrc", ["Round-Corners"], "Size", "10")))
+        radius = int(float(kread("kwinrc", ["Round-Corners"], "Size", "20")))
     except ValueError:
-        radius = 10
+        radius = 20
     return on, radius
 
 def package_manager():
@@ -1297,14 +1341,16 @@ def package_manager():
     return None
 
 def corners_install_cmd():
-    """Shell command that installs the effect on this system, or None (then point to CORNERS_URL)."""
+    """Shell command that installs the effect on this system or builds it again, or None (then point to CORNERS_URL)."""
     pm = package_manager()
     if pm == "pacman":
-        if run(["pacman", "-Si", "kwin-effect-rounded-corners"]).returncode == 0:   # CachyOS repo
-            return "sudo pacman -S --needed kwin-effect-rounded-corners"
-        for aur in ("paru", "yay"):
+        so = corners_plugin()
+        name = so and run(["pacman", "-Qoq", str(so)]).stdout.strip() or "kwin-effect-rounded-corners"
+        for aur in ("paru", "yay"):     # built here, so it fits this KWin. CachyOS's package can lag behind its KWin
             if shutil.which(aur):
-                return f"{aur} -S kwin-effect-rounded-corners-git"
+                return f"{aur} -S --rebuild aur/{name}"
+        if run(["pacman", "-Si", "paru"]).returncode == 0:      # CachyOS has it, Arch doesn't
+            return f"sudo pacman -S --needed base-devel paru && paru -S --rebuild aur/{name}"
         return None
     if pm == "dnf":
         return "sudo dnf copr enable -y matinlotfali/KDE-Rounded-Corners && sudo dnf install -y kwin-effect-roundcorners"
@@ -1317,9 +1363,9 @@ def apply_corners(t, log):
     if "rounded" not in t:          # presets made before this option existed: leave KWin alone
         return
     want, radius = bool(t["rounded"]), int(t.get("radius", 12))
-    if not corners_installed():
+    if not corners_plugin():
         if want:
-            log("Rounded corners need the KWin Rounded Corners effect (not installed); see the Terminal tab")
+            log(f"No rounded corners: {corners_problem()}")
         return
     kwrite("kwinrc", ["Plugins"], CORNERS_ID + "Enabled", "true" if want else "false")
     G = ["Round-Corners"]
@@ -1342,11 +1388,31 @@ def apply_corners(t, log):
         kwrite("kwinrc", G, "ActiveOutlineAlpha", 255 if width else 0)
         kwrite("kwinrc", G, "SecondOutlineThickness", 0)
         kwrite("kwinrc", G, "InactiveSecondOutlineThickness", 0)
+        for key in ("DisableRoundTile", "DisableOutlineTile", "UseSquircleShape"):
+            kwrite("kwinrc", G, key, "false")       # tiled windows too, with the curve the preview shows
     run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects." + ("loadEffect" if want else "unloadEffect"), CORNERS_ID])
     if want:
         run([QDBUS, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", CORNERS_ID])
+        if not corners_ready():
+            log(f"No rounded corners yet: {corners_problem()}")
+            return
     log((f"Rounded corners: {radius}px" + (f", {t.get('border')}px border" if t.get("border") else "")) if want
         else "Rounded corners: off")
+
+def finish_corners(log=print):
+    """The effect works now: give the preset in use the corners and border it couldn't get when it was applied."""
+    ref = current_preset_id()
+    p = preset_by_builtin_or_id(ref) if ref else None
+    t = p.data["terminal"] if p else {}
+    apply_corners(t, log)
+    conf = CFG / "kitty" / "kitty.conf"
+    if t and t.get("mode") != "raw" and conf.exists():
+        lines = conf.read_text().splitlines()
+        if lines and "Rice Studio" in lines[0]:     # drops kitty's own border, the stand-in while the effect was off
+            lines = [l for l in lines if not l.startswith(KITTY_SHAPE)]
+            at = next((i for i, l in enumerate(lines, 1) if l.startswith("hide_window_decorations")), len(lines))
+            conf.write_text("\n".join(lines[:at] + kitty_shape_lines(t) + lines[at:]) + "\n")
+            _reload_kitty()
 
 # ---------------------------------------------------------------- see-through while moving (KWin Translucency effect)
 def moving_state():

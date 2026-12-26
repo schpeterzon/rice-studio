@@ -10,9 +10,10 @@
   rice-studio live …              live ASCII wallpapers      (rice-studio live help)
   rice-studio ascii convert FILE  picture/GIF/video → ASCII animation
   rice-studio fetch …             fastfetch logo, animation and info lines
+  rice-studio corners [--check]   install or rebuild the KWin effect for rounded corners (or only check)
   rice-studio update [--check]    update from GitHub (or only check)
 """
-import os, sys
+import os, subprocess, sys
 from pathlib import Path
 
 # Homebrew/pyenv/conda Pythons often come first in PATH but lack the GTK bindings (PyGObject).
@@ -54,6 +55,25 @@ def cli(argv):
         if update.needs_plasma_restart(out):
             print("The live wallpaper plugin was updated too: restart Plasma to load it.")
         return 0
+    if cmd == "corners":
+        problem = core.corners_problem()
+        print(problem or "The Rounded Corners effect works")
+        if "--check" in argv:
+            return 1 if problem else 0
+        if core.corners_status()[0] in ("missing", "outdated"):
+            how = core.corners_install_cmd()
+            if not how:
+                print(f"There is no package for this system, install it from {core.CORNERS_URL}"); return 1
+            print(f"\n  {how}\n", flush=True)
+            if "--yes" not in argv and input("Run this now? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+                return 1
+            rc = subprocess.run(how, shell=True).returncode
+            if rc or core.package_manager() == "ostree":    # there it needs a reboot first
+                return rc
+            problem = core.corners_problem()
+            print("\n" + (problem or "The Rounded Corners effect works"))
+        core.finish_corners(lambda m: problem or print("  " + m))   # also before the new login that some builds need
+        return 1 if problem else 0
     if cmd in ("live", "ascii", "fetch"):
         from ricestudio import cli_ascii
         if argv[1:2] in (["help"], ["-h"], ["--help"]):

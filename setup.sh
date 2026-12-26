@@ -3,7 +3,8 @@
 #
 #   ./setup.sh               app + what it needs
 #   ./setup.sh --shell       also zsh, plugins, starship, zoxide, atuin, fzf, eza, bat, fastfetch
-#   ./setup.sh --corners     also the KWin Rounded Corners effect (rounded windows, even without a title bar)
+#   ./setup.sh --corners     also the KWin Rounded Corners effect (rounded windows, even without a title bar),
+#                            or build it again after a KWin update
 #   ./setup.sh --no-ascii    skip the extras for live ASCII wallpapers, the converter and fetch logos
 #   ./setup.sh --yes         don't ask before installing packages
 #   ./setup.sh --no-app      only packages (used by install-scripts-only.sh)
@@ -23,7 +24,7 @@ for a in "$@"; do
     --no-app) APP=0 ;;
     --no-ascii) ASCII=0 ;;
     --uninstall) exec "$SRC/studio/uninstall.sh" ;;
-    -h|--help) sed -n '2,15p' "$0" | grep -v '^set ' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | grep -v '^set ' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $a (see --help)"; exit 2 ;;
   esac
 done
@@ -145,30 +146,14 @@ elif ! have zsh && [[ $APP == 1 ]]; then
 fi
 
 # ---------------------------------------------------------------- rounded corners effect
-confirm() { [[ $YES == 1 ]] && return 0; read -r -p "  $1 [Y/n] " r; [[ ${r:-y} =~ ^[Yy] ]]; }
-corners_installed() { ls /usr/lib{,64}/qt6/plugins/kwin/effects/plugins/kwin4_effect_shapecorners.so >/dev/null 2>&1; }
 if [[ $CORNERS == 1 ]]; then
   step "Rounded Corners effect"
-  COPR=https://copr.fedorainfracloud.org/coprs/matinlotfali/KDE-Rounded-Corners/repo/fedora-$(rpm -E %fedora 2>/dev/null || echo 0)/matinlotfali-KDE-Rounded-Corners-fedora-$(rpm -E %fedora 2>/dev/null || echo 0).repo
-  if corners_installed; then ok "already installed"
-  else case $PM in
-    pacman)
-      if pacman -Si kwin-effect-rounded-corners >/dev/null 2>&1; then "${INSTALL[@]}" kwin-effect-rounded-corners
-      elif have paru; then paru -S kwin-effect-rounded-corners-git
-      elif have yay; then yay -S kwin-effect-rounded-corners-git
-      else warn "not in your repos; install kwin-effect-rounded-corners-git from the AUR"; fi ;;
-    dnf)
-      confirm "Enable the matinlotfali/KDE-Rounded-Corners COPR and install it?" &&
-        sudo dnf copr enable -y matinlotfali/KDE-Rounded-Corners && sudo dnf install -y kwin-effect-roundcorners ;;
-    ostree)
-      echo "  This layers kwin-effect-roundcorners from a COPR with rpm-ostree (reboot needed)."
-      echo "  ${dim}It is built per KWin version: if an update ships a newer KWin first, the update waits for it.${off}"
-      if confirm "Continue?"; then
-        sudo curl -fsSLo /etc/yum.repos.d/kde-rounded-corners.repo "$COPR"
-        sudo rpm-ostree install kwin-effect-roundcorners && warn "reboot to finish"
-      fi ;;
-    *) warn "install it from https://github.com/matinlotfali/KDE-Rounded-Corners" ;;
-  esac; fi
+  if [[ $PM == ostree ]]; then
+    echo "  This layers kwin-effect-roundcorners from a COPR with rpm-ostree (reboot needed)."
+    echo "  ${dim}It is built per KWin version: if an update ships a newer KWin first, the update waits for it.${off}"
+  fi
+  "$SRC/studio/bin/rice-studio" corners $([[ $YES == 1 ]] && echo --yes) ||
+    warn "no rounded corners yet, see above. Try again with: rice-studio corners"
 fi
 
 # ---------------------------------------------------------------- check the result

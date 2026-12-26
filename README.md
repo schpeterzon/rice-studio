@@ -246,7 +246,7 @@ Your login shell is never changed. The panels disappear for a second or two on *
 | Option | What it does |
 |:--|:--|
 | `--shell` | also installs zsh with its plugins, starship, zoxide, atuin, fzf, eza, bat and fastfetch |
-| `--corners` | also installs the [Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) effect for KWin |
+| `--corners` | also installs the [Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) effect for KWin, or builds it again after a KWin update |
 | `--no-ascii` | leaves out what live wallpapers, the converter and Fetch logos need |
 | `--yes` | installs the packages without asking |
 | `--uninstall` | removes the app and keeps your presets and restore points |
@@ -317,6 +317,7 @@ rice-studio fetch apply             build the fastfetch logo and info lines
 rice-studio fetch restore           bring back your old fastfetch config
 rice-fetch [--loop]                 fastfetch with the animated logo
 
+rice-studio corners [--check]       install or rebuild the effect for rounded corners, or only look
 rice-studio update [--check]        update from GitHub, or only look
 ```
 </details>
@@ -342,9 +343,12 @@ kitty cannot round its own window, so KDE draws the corners.
 - **Any radius, with or without a title bar**, needs the [Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) effect. It rounds every window, not only kitty, and its outline is used for the coloured border. Install it with `./setup.sh --corners` or from *Customize → Terminal → Window shape*.
 - **Without the effect**, kitty draws a square border around its own window.
 
-The effect is built for one version of KWin. After a Plasma update, corners can stay square until the package has been rebuilt.
+KWin only loads an effect that was built for exactly its own version. **After a KWin update, windows are square again until the effect has been rebuilt.** Rice Studio tells you when that is the case: click *Rebuild…*, or run `rice-studio corners`. It takes a minute or two, and the corners come back without logging out.
 
-It comes from `kwin-effect-rounded-corners` on CachyOS, `kwin-effect-rounded-corners-git` in the AUR on Arch, and the COPR `matinlotfali/KDE-Rounded-Corners` on Fedora and Bazzite (layered with `rpm-ostree`, needs a reboot).
+- **Arch and CachyOS**: built on your computer from `kwin-effect-rounded-corners` in the AUR, with `paru` or `yay` (on CachyOS, paru is installed first when neither is there). The ready-made package in CachyOS's repository can be behind CachyOS's own KWin, so it isn't used.
+- **Fedora and Bazzite**: from the COPR `matinlotfali/KDE-Rounded-Corners`. On Bazzite it is layered with `rpm-ostree` and needs a reboot.
+
+Maximised and full-screen windows stay square. With blur turned on, a faint square of it stays visible behind each corner.
 </details>
 
 <details>

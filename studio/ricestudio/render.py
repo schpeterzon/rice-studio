@@ -474,7 +474,7 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True, fetch=None):
     # window theme (top corners), or square (kitty alone can't round its window)
     if raw:
         r = 8 * scale
-    elif T.get("rounded", True) and core.corners_installed():
+    elif T.get("rounded", True) and core.corners_ready():
         r = T.get("radius", 12) * scale
     elif T.get("titlebar"):
         r = 8 * scale
@@ -523,7 +523,7 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True, fetch=None):
     if chrome and style != "hidden":
         tb = fs * 1.7
         top = y + tb
-        _draw_tabs(cr, x, y, w, tb, pad, fs, font, t, acc, style)
+        _draw_tabs(cr, x, y, w, tb, pad if bar else max(pad, r), fs, font, t, acc, style)    # clear of the corners
     lh = fs * 1.45
     cy = top + pad * 0.8
     cx0 = x + pad

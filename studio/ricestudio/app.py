@@ -1,5 +1,5 @@
 """Rice Studio – GTK4/libadwaita front end."""
-import copy, os, shutil, subprocess, sys, threading
+import copy, os, shlex, shutil, subprocess, sys, threading
 from datetime import datetime
 from pathlib import Path
 
@@ -238,6 +238,7 @@ class Editor(Adw.NavigationPage):
         tv.set_content(paned)
         self.set_child(tv)
 
+        self.corners_changed = lambda: None     # the Terminal tab puts its refresh here
         self._build_wallpaper()
         self._build_look()
         self._build_terminal()
@@ -771,7 +772,6 @@ class Editor(Adw.NavigationPage):
         g = Adw.PreferencesGroup(title="Window shape",
                                  description="kitty can't round its own window. Corners come from KDE: from the window theme when the "
                                              "title bar is on, or from the Rounded Corners effect, which works with or without it.")
-        effect = core.corners_installed()
         tb = Adw.SwitchRow(title="Title bar", subtitle="Close, minimize and maximize buttons from your window theme",
                            active=t.get("titlebar", False))
         g.add(tb)
@@ -806,7 +806,7 @@ class Editor(Adw.NavigationPage):
                 bw.set_subtitle("Drawn by the Rounded Corners effect, follows the curve. Applies to every window")
             else:
                 bw.set_subtitle("Drawn by kitty around its window, square corners" +
-                                ("" if not t.get("rounded") else ". Install the Rounded Corners effect for a rounded border"))
+                                ("" if not t.get("rounded") else ". A rounded border needs the Rounded Corners effect, see below"))
 
         def on_bc(b, _):
             new = rgba_hex(b.get_rgba())
@@ -827,12 +827,12 @@ class Editor(Adw.NavigationPage):
         border_refresh()
 
         def refresh():
-            on, bar = rnd.get_active(), tb.get_active()
+            on, bar, effect = rnd.get_active(), tb.get_active(), core.corners_ready()
             rad.set_sensitive(on and effect)
             if effect:
                 rnd.set_subtitle("Uses the KWin Rounded Corners effect")
             elif on and bar:
-                rnd.set_subtitle("Your window theme rounds the title bar corners. Install the effect below for all four corners and a custom radius")
+                rnd.set_subtitle("Your window theme rounds the title bar corners. All four corners and a custom radius need the Rounded Corners effect, see below")
             elif on:
                 rnd.set_subtitle("Without a title bar this needs the Rounded Corners effect, see below")
             else:
@@ -842,42 +842,39 @@ class Editor(Adw.NavigationPage):
         rad.connect("notify::value", lambda r, _: (t.__setitem__("radius", int(r.get_value())), self.changed()))
         refresh()
 
-        if not effect:
-            cmd = core.corners_install_cmd()
-            row = Adw.ActionRow(title="Rounded Corners effect is not installed")
-            row.add_prefix(Gtk.Image(icon_name="dialog-information-symbolic"))
-            if cmd:
-                after = "Reboot afterwards." if core.package_manager() == "ostree" else "Log out and back in afterwards."
-                row.set_subtitle(GLib.markup_escape_text(f"{after}\n{cmd}"))
-                row.set_subtitle_selectable(True)
-                copy = icon_button("edit-copy-symbolic", "Copy command",
-                                   lambda: (self.get_clipboard().set(cmd), self.win.toast("Command copied")))
-                run_b = Gtk.Button(label="Install…", valign=Gtk.Align.CENTER,
-                                   tooltip_text="Opens a terminal that runs the command (asks for your password)")
-                run_b.connect("clicked", lambda *_: self._run_in_terminal(cmd))
-                row.add_suffix(copy)
-                row.add_suffix(run_b)
-            else:
-                row.set_subtitle("Not packaged for this system yet. Install it from the project page.")
-                row.add_suffix(Gtk.LinkButton(uri=core.CORNERS_URL, label="Project page", valign=Gtk.Align.CENTER))
-            g.add(row)
-            if core.package_manager() == "ostree":
-                warn = Adw.ActionRow(title="Note for image-based systems",
-                                     subtitle="The effect is built for one KWin version. If an update ships a newer KWin before the "
-                                              "effect is rebuilt, the update stops until it catches up. "
-                                              "Undo with: rpm-ostree uninstall kwin-effect-roundcorners")
-                warn.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
-                g.add(warn)
-        return g
+        # what to do when KWin can't run the effect: not installed, or built for another KWin version
+        fx = Adw.ActionRow(title="Rounded corners don't work yet", subtitle_selectable=True)
+        fx.add_prefix(Gtk.Image(icon_name="dialog-information-symbolic"))
+        fx_copy = icon_button("edit-copy-symbolic", "Copy command",
+                              lambda: (self.get_clipboard().set(core.corners_install_cmd()), self.win.toast("Command copied")))
+        fx_get = Gtk.Button(valign=Gtk.Align.CENTER, tooltip_text="Opens a terminal that runs the command (asks for your password)")
+        fx_get.connect("clicked", lambda *_: self.win.get_corners())
+        fx_page = Gtk.LinkButton(uri=core.CORNERS_URL, label="Project page", valign=Gtk.Align.CENTER)
+        for w in (fx_copy, fx_get, fx_page):
+            fx.add_suffix(w)
+        g.add(fx)
+        warn = Adw.ActionRow(title="Note for image-based systems",
+                             subtitle="Reboot after installing the effect. It is built for one KWin version: if an update ships a newer "
+                                      "KWin before the effect is rebuilt, the update stops until it catches up. "
+                                      "Undo with: rpm-ostree uninstall kwin-effect-roundcorners")
+        warn.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        g.add(warn)
 
-    def _run_in_terminal(self, cmd):
-        script = f"{cmd}; echo; read -p 'Press Enter to close' _"
-        for term in (["kitty", "sh", "-c", script], ["konsole", "-e", "sh", "-c", script]):
-            if shutil.which(term[0]):
-                subprocess.Popen(term, start_new_session=True)
-                self.win.toast("Installer opened in a terminal. Reopen this preset when it's done.")
-                return
-        self.win.toast("No terminal found. Copy the command instead")
+        def fx_refresh():
+            state = core.corners_status()[0]
+            get = state in ("missing", "outdated")
+            cmd = core.corners_install_cmd() if get else None
+            fx.set_visible(state != "ready")
+            warn.set_visible(get and core.package_manager() == "ostree")
+            fx.set_subtitle(GLib.markup_escape_text(core.corners_problem() + "." + (
+                f"\n{cmd}" if cmd else " There is no package for this system, install it from the project page." if get else "")))
+            fx_get.set_label("Rebuild…" if state == "outdated" else "Install…")
+            fx_copy.set_visible(bool(cmd))
+            fx_get.set_visible(bool(cmd))
+            fx_page.set_visible(get and not cmd)
+        fx_refresh()
+        self.corners_changed = lambda: (fx_refresh(), refresh(), border_refresh(), self.dprev.queue_draw(), self.tprev.queue_draw())
+        return g
 
     def _mark_palette(self):
         base = self.work.data["terminal"]["colors"].get("base")
@@ -1179,6 +1176,11 @@ class Window(Adw.ApplicationWindow):
         self.upd_banner = Adw.Banner(title="", button_label="Update…")
         self.upd_banner.connect("button-clicked", lambda *_: self.ask_update())
         tv.add_top_bar(self.upd_banner)
+        self.fx_banner = Adw.Banner(title="")
+        self.fx_banner.connect("button-clicked", lambda *_: self.get_corners())
+        tv.add_top_bar(self.fx_banner)
+        self.editor = self.corners = None
+        self.connect("notify::is-active", lambda *_: self.is_active() and self.check_corners())
         tv.set_content(self.stack)
 
         # presets
@@ -1228,6 +1230,32 @@ class Window(Adw.ApplicationWindow):
         bg(work, lambda *_: (self.refresh(), self._debug_open()))
         if update.auto_check() and not os.environ.get("RICE_STUDIO_SHOT"):
             GLib.timeout_add_seconds(3, lambda: (self.check_updates(quiet=True), False)[1])
+
+    # ------------------------------------------------------------------ rounded corners effect
+    def check_corners(self):
+        """A KWin update stops the effect until it is built again. Checked whenever the window gets the focus, so it
+        also notices a rebuild as soon as its terminal is closed."""
+        def done(res, err):
+            if err:
+                return
+            state, on = res
+            self.fx_banner.set_title("Rounded corners start after you log out and back in" if state == "relogin" else
+                                     "Rounded corners are off: after a KWin update their effect has to be built again")
+            self.fx_banner.set_button_label("Rebuild…" if state == "outdated" else None)
+            self.fx_banner.set_revealed(on and state in ("outdated", "relogin"))
+            if self.editor and state != self.corners:
+                self.editor.corners_changed()
+            self.corners = state
+        bg(lambda: (core.corners_status()[0], core.corners_state()[0]), done)
+
+    def get_corners(self):
+        """Install or rebuild the effect in a terminal: it needs the password, and AUR helpers show what they build."""
+        cmd = f"{shlex.quote(launcher_path())} corners --yes; echo; read -p 'Press Enter to close' _"
+        for term in (["kitty"], ["konsole", "-e"]):
+            if shutil.which(term[0]):
+                subprocess.Popen(term + ["sh", "-c", cmd], start_new_session=True)
+                return
+        self.toast("No terminal found. Run “rice-studio corners” in one")
 
     # ------------------------------------------------------------------ updates from GitHub
     def check_updates(self, quiet=False):
@@ -1410,6 +1438,7 @@ class Window(Adw.ApplicationWindow):
             self.refresh()
             if self.stack.get_visible_child_name() in ("restore", "fetch"):     # what these show can be different now
                 self._on_tab()
+            self.check_corners()
         bg(lambda: core.apply(preset, parts, log, restore_point), done)
 
     def undo_last(self):
