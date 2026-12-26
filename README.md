@@ -33,7 +33,8 @@ A native GTK4 / libadwaita app for KDE Plasma. Every **preset is a whole desktop
 | | |
 |---|---|
 | **Live previews** | Your real monitor arrangement is drawn with the chosen wallpapers, panels, desktop widgets, a file manager and a terminal, updating as you edit. |
-| **Whole-desktop presets** | Wallpaper per screen, lock screen, colour scheme, accent, Plasma style, icons, cursor, window borders, kitty, zsh and the starship prompt. |
+| **Whole-desktop presets** | Wallpaper per screen, lock screen, colour scheme, accent, Plasma style, icons, cursor, window borders, kitty, zsh, the starship prompt and (optionally) the fetch. |
+| **Ready-made looks** | Depths, Energy, Hell, Neptune and Glass. One click in *Customize → Look* fills in the wallpaper, terminal, prompt and fetch of a preset. Colours, icons and panels stay as they are. |
 | **Panels, widgets & icons** | Saves and restores taskbars, panel widgets and their order, desktop widgets with their positions, desktop icons and (optionally) KWin settings. |
 | **Snapshot your desktop** | *Save current desktop* captures exactly what you have now, including your own kitty/zsh files byte-for-byte. |
 | **Restore points & Undo** | Created automatically before every apply. One-click *Undo* toast, star restore points to keep them forever. |
@@ -43,7 +44,7 @@ A native GTK4 / libadwaita app for KDE Plasma. Every **preset is a whole desktop
 | **Multi-monitor aware** | Ultrawide screens automatically get the 21:9 version of a wallpaper; per-screen overrides are one click. |
 | **CLI too** | `rice-studio apply Night`, `rice-studio snapshot "Gaming"`, `rice-studio restore`. |
 | **Live ASCII wallpapers** | Eight animated scenes that react to the pointer, clicks and sound, plus a converter that turns your pictures, GIFs and videos into ASCII. See [below](#live-ascii-wallpapers). |
-| **Fetch** | A fastfetch configurator: logo (shapes, text, pictures, the distro logo), colours, an animation, and the info lines' layout, icons and order. See [below](#fetch-animated-fastfetch-logos). |
+| **Fetch** | A fastfetch configurator: ready-made themes, logos and fonts, or your own logo (shapes, text, pictures, the distro logo), colours, an animation, and the info lines' layout, icons and order. See [below](#fetch-animated-fastfetch-logos). |
 | **Terminal look** | The app itself is drawn like a text-mode UI: monospace type, thin square frames, a dot-matrix background and a few sharp accent colours. Switch back to the regular libadwaita look from the ☰ menu (*Terminal look*). |
 | **Icons, not emoji** | Prompts use Nerd Font icons (your distro logo: CachyOS/Arch, Fedora/Bazzite…, folder, git branch) with no emoji anywhere. |
 
@@ -52,10 +53,10 @@ A native GTK4 / libadwaita app for KDE Plasma. Every **preset is a whole desktop
 <table>
 <tr>
 <td width="50%"><img src="docs/screenshots/editor-wallpaper.png" alt="Wallpaper tab"><br><sub><b>Wallpaper</b>: all screens, one screen, or the lock screen</sub></td>
-<td width="50%"><img src="docs/screenshots/editor-look.png" alt="Look tab"><br><sub><b>Look</b>: colour scheme, accent, Plasma style, icons, cursor, borders</sub></td>
+<td width="50%"><img src="docs/screenshots/editor-look.png" alt="Look tab"><br><sub><b>Look</b>: ready-made looks, colour scheme, accent, Plasma style, icons, cursor, borders</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/editor-terminal.png" alt="Terminal tab"><br><sub><b>Terminal</b>: 11 palettes, fine-tuning, font, opacity, blur, padding, tabs</sub></td>
+<td><img src="docs/screenshots/editor-terminal.png" alt="Terminal tab"><br><sub><b>Terminal</b>: 16 palettes, fine-tuning, font, opacity, blur, padding, tabs</sub></td>
 <td><img src="docs/screenshots/editor-prompt.png" alt="Prompt tab"><br><sub><b>Prompt</b>: four starship styles, zsh with suggestions & highlighting</sub></td>
 </tr>
 <tr>
@@ -149,9 +150,11 @@ rice-studio live off                  back to the picture wallpaper
 
 The **Fetch** tab builds your `~/.config/fastfetch/config.jsonc` with a live preview:
 
+- **Ready-made**: 5 themes (logo, animation and info lines), 18 logos (cats, CachyOS, Tux, a burning skull, Neptune…) and 15 fonts for your own word. Click one, then change whatever you like. The fonts are free to share, see [their licences](studio/data/fetch/fonts/LICENSES.txt).
 - **Logo**: a built-in shape (orbit, eye, ring, sun, diamond, waves, mountain, rice bowl), any **text** in any font, a **picture** or animated **GIF**, or fastfetch's own distro logo. It can be drawn with blocks `▀▄█`, braille `⣿` (fine detail) or ASCII characters, with a two-colour gradient or its original colours.
 - **Animation**: decode, scan line, rain, glitch, typewriter, shimmer, colour wave, pulse, or a GIF's own frames. `rice-fetch` prints the info and animates the logo in place for a moment. Plain `fastfetch` shows the still logo.
 - **Info lines**: box `╭─╮`, tree `├─`, panel with dotted leaders, lines `│` or icons only. Every line can be switched on or off, reordered, and given its own Nerd Font icon and label; colours per line or one accent.
+- **In a preset**: *Customize → Fetch* gives a preset its own fetch, which is set when you apply the preset. Presets without one leave your fetch alone.
 - Your previous config is kept as `config.jsonc.before-rice-studio`. *Put my old config back* restores it. New terminals run `rice-fetch` once it is set up (from the zshrc).
 
 ```text
@@ -241,7 +244,7 @@ studio/install.sh
 ```text
 rice-studio                         open the app
 rice-studio list                    list presets (* = in use)
-rice-studio apply NAME [--no-layout] [--only=wallpaper,theme,terminal,shell,layout]
+rice-studio apply NAME [--no-layout] [--only=wallpaper,theme,terminal,shell,fetch,layout]
 rice-studio snapshot NAME           save the current desktop as a preset
 rice-studio restore                 go back to the latest restore point
 rice-studio restore-points          list restore points
@@ -293,7 +296,9 @@ rice-studio/
 ├── studio/                 Rice Studio app (GTK4 / libadwaita, Python)
 │   ├── ricestudio/         core.py (presets, apply, snapshots) · render.py (previews) · app.py (UI)
 │   │                       live.py · asciiart.py · fetch.py · app_ascii.py (live wallpapers, converter, Fetch tab)
+│   │                       looks.py (ready-made looks, fetch logos and fonts)
 │   ├── data/ascii/         engine/index.html (the ASCII wallpaper engine) · plasma/ (the wallpaper plugin)
+│   ├── data/fetch/         logos/ · fonts/ (for the ready-made fetches)
 │   ├── bin/rice-studio     launcher + CLI
 │   ├── bin/rice-fetch      fastfetch with an animated logo
 │   └── install.sh          per-user app install (setup.sh calls this)
@@ -325,7 +330,7 @@ python3 generators/themes.py out/themes                       # needs ImageMagic
 
 ## How safe is it?
 
-- **Restore point before every apply.** Everything is captured: wallpapers, colours, panels, widgets, kitty and shell files.
+- **Restore point before every apply.** Everything is captured: wallpapers, colours, panels, widgets, kitty and shell files, and the fetch.
 - **Undo** appears right after applying; `rice-studio restore` does the same from a terminal.
 - Your login shell is never changed. kitty starts zsh, and bash stays the login shell (safe on immutable distros).
 - Applying a preset with panels restarts the Plasma shell for a second or two.

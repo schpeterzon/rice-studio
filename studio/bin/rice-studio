@@ -3,7 +3,7 @@
 
   rice-studio                     open the app
   rice-studio list                list presets
-  rice-studio apply NAME [--no-layout] [--only wallpaper,theme,...]
+  rice-studio apply NAME [--no-layout] [--only=wallpaper,theme,layout,terminal,shell,fetch]
   rice-studio snapshot NAME       save the current desktop as a preset
   rice-studio restore             go back to the latest restore point
   rice-studio restore-points      list restore points
@@ -73,7 +73,7 @@ def cli(argv):
         if cmd == "apply-scheduled":
             ref = core.scheduled_preset()
             p = core.preset_by_builtin_or_id(ref) if ref else None
-            parts = ["wallpaper", "theme", "terminal", "shell"]
+            parts = ["wallpaper", "theme", "terminal", "shell", "fetch"]
             rp = False
             if p and p.id == core.current_preset_id():
                 return 0

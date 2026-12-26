@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import app_ascii, core, palettes, render, skin, update
+from . import app_ascii, core, fetch, looks, palettes, render, skin, update
 
 APP_ID = "dev.rice.Studio"
 
@@ -70,7 +70,7 @@ class DesktopPreview(Gtk.DrawingArea):
     def __init__(self, get_preset):
         super().__init__(hexpand=True)
         self.get_preset = get_preset
-        self.layout_cache = None
+        self.layout_cache, self.fetch = None, None
         self.set_content_height(250)
         self.set_draw_func(self._draw)
 
@@ -84,12 +84,13 @@ class DesktopPreview(Gtk.DrawingArea):
             return
         if self.layout_cache is None:
             self.layout_cache = p.layout_summary(core.screens()) or False
-        render.draw_desktop(cr, w, h, p, core.screens(), self.layout_cache or None)
+        render.draw_desktop(cr, w, h, p, core.screens(), self.layout_cache or None, fetch=self.fetch)
 
 class TerminalPreview(Gtk.DrawingArea):
     def __init__(self, get_preset):
         super().__init__(hexpand=True, vexpand=True)
         self.get_preset = get_preset
+        self.fetch = None       # what fetch.preview() returned, or None for a sample command
         self.set_content_height(250)
         self.set_draw_func(self._draw)
 
@@ -97,7 +98,7 @@ class TerminalPreview(Gtk.DrawingArea):
         p = self.get_preset()
         if p:
             m = 14
-            render.draw_terminal(cr, m, m, w - 2 * m, h - 2 * m, p, scale=max(0.6, min(1.15, (h - 2 * m) / 230)))
+            render.draw_terminal(cr, m, m, w - 2 * m, h - 2 * m, p, scale=max(0.6, min(1.15, (h - 2 * m) / 230)), fetch=self.fetch)
 
 class Swatch(Gtk.DrawingArea):
     def __init__(self, pal):
@@ -190,6 +191,7 @@ class Editor(Adw.NavigationPage):
         self.work = core.Preset.__new__(core.Preset)
         self.work.path, self.work.data = preset.path, copy.deepcopy(preset.data)
         self.dirty = False
+        self.fetch_view, self.fetch_wait, self.fetch_job, self.fetch_off = None, None, None, None
         self.set_can_pop(False)
 
         tv = Adw.ToolbarView()
@@ -240,7 +242,10 @@ class Editor(Adw.NavigationPage):
         self._build_look()
         self._build_terminal()
         self._build_shell()
+        self._build_fetch()
         self._build_layout()
+        self.stack.connect("notify::visible-child-name", lambda *_: self._on_tab())
+        self._read_fetch()
 
     # ------------------------------------------------------------------ helpers
     def changed(self, layout=False):
@@ -248,6 +253,37 @@ class Editor(Adw.NavigationPage):
         self.title.set_subtitle("Unsaved changes")
         if layout:
             self.dprev.invalidate_layout()
+        self.dprev.queue_draw()
+        self.tprev.queue_draw()
+        self._mark_look()
+        if self.fetch_wait:
+            GLib.source_remove(self.fetch_wait)
+        self.fetch_wait = GLib.timeout_add(300, self._read_fetch)
+
+    def _on_tab(self):
+        if self.stack.get_visible_child_name() == "look":
+            self._draw_looks()
+        self._show_fetch()
+
+    def _read_fetch(self):
+        """Get the preset's own fetch ready for the previews, in a thread because fastfetch has to run for it."""
+        self.fetch_wait = None
+        self.gallery.refresh()
+        p = core.Preset.__new__(core.Preset)
+        p.path, p.data = self.work.path, copy.deepcopy(self.work.data)
+        job = self.fetch_job = object()
+        def done(view, err):
+            if job is self.fetch_job:   # otherwise a newer one is on its way
+                self.fetch_view = view
+                self.fetch_group.set_description(GLib.markup_escape_text(f"Problem: {err}") if err else self.FETCH_ABOUT)
+                self._show_fetch()
+        bg(lambda: fetch.preview_of(p), done)
+        return False
+
+    def _show_fetch(self):
+        """The terminal preview keeps its sample command where you choose its colours and prompt."""
+        self.dprev.fetch = self.fetch_view
+        self.tprev.fetch = self.fetch_view if self.stack.get_visible_child_name() in ("look", "fetch") else None
         self.dprev.queue_draw()
         self.tprev.queue_draw()
 
@@ -401,7 +437,42 @@ class Editor(Adw.NavigationPage):
     # ------------------------------------------------------------------ look page
     def _build_look(self):
         self.look_page = self._page("look", "Look", "applications-graphics-symbolic")
+        g = Adw.PreferencesGroup(title="Ready-made looks", description="A click sets the wallpaper, terminal, prompt and fetch. "
+                                                                       "Colours, icons and panels stay as they are.")
+        self.look_cards = {k: app_ascii.FetchCard(L["name"], L["about"], lambda k=k: self._use_look(k)) for k, L in looks.LOOKS.items()}
+        g.add(app_ascii.card_box(self.look_cards.values()))
+        self.look_page.add(g)
+        self._draw_looks()
+        self._mark_look()
         self._fill_look()
+
+    def _draw_looks(self):
+        s = looks.fetch_of(self.work.data)
+        def picture(k):
+            t, pal, L = copy.deepcopy(s), palettes.palette_copy(k), looks.LOOKS[k]
+            looks.use_theme(t, k)
+            wall = core.resolve_wallpaper(looks.wallpaper(k), core.screens()[0])
+            return {"grid": fetch.logo_grid(t["logo"]), "back": pal["background"], "fg": pal["foreground"], "labels": L["labels"].split(),
+                    "wall": core.thumbnail(wall, 480) if wall else None, "opacity": L["terminal"]["opacity"]}
+        for k, card in self.look_cards.items():
+            bg(lambda k=k: picture(k), lambda pic, err, card=card: pic and card.draw(**pic))
+
+    def _mark_look(self):
+        now = looks.current_look(self.work.data)
+        for k, card in self.look_cards.items():
+            card.select(k == now)
+
+    def _use_look(self, key):
+        d = self.work.data
+        own = [name for part, name in (("terminal", "kitty"), ("shell", "zsh"), ("fetch", "fastfetch")) if (d.get(part) or {}).get("mode") == "raw"]
+        if own:
+            self.win.toast(f"If you save, this preset uses the look instead of your own {'/'.join(own)} files", timeout=8)
+        looks.use_look(d, key)
+        self._refresh_wall_selection()
+        self._fill_terminal()
+        self._fill_shell()
+        self._fill_fetch()
+        self.changed()
 
     def _fill_look(self):
         page = self.look_page
@@ -829,6 +900,65 @@ class Editor(Adw.NavigationPage):
         g2.add(z)
         self._add(page, g2)
 
+    # ------------------------------------------------------------------ fetch page
+    FETCH_ABOUT = "The logo and system info that new terminals show."
+
+    def _build_fetch(self):
+        page = self.fetch_page = self._page("fetch", "Fetch", "view-list-symbolic")
+        g = self.fetch_group = Adw.PreferencesGroup(title="Fetch", description=self.FETCH_ABOUT)
+        self.fetch_on = Adw.SwitchRow(title="Set the fetch with this preset", subtitle="Off: applying it leaves your fetch as it is")
+        self.fetch_on.connect("notify::active", self._on_fetch_switch)
+        g.add(self.fetch_on)
+        r = Adw.ActionRow(title="Copy from the Fetch tab", subtitle="Takes the logo and info lines you have there now")
+        b = Gtk.Button(label="Copy", valign=Gtk.Align.CENTER)
+        b.connect("clicked", lambda *_: self._set_fetch(fetch.load_settings()))
+        r.add_suffix(b)
+        g.add(r)
+        page.add(g)
+        self.gallery = app_ascii.Gallery(lambda: (self.work.data.get("fetch") or {}).get("logo") and self.work.data["fetch"], self._pick_fetch,
+                                         "A theme sets the logo, its animation and the info lines. The Look tab has it with the matching "
+                                         "wallpaper, colours and prompt.")
+        page.add(self.gallery)
+        self.fetch_rows = app_ascii.FetchSettings(page, self.win, self.changed)
+        self._fill_fetch()
+
+    def _fill_fetch(self):
+        page, data = self.fetch_page, self.work.data
+        self._clear(page)
+        self.fetch_rows.clear()
+        self.fetch_on.set_active(bool(data.get("fetch")))
+        if not data.get("fetch"):
+            return
+        if data["fetch"].get("mode") == "raw":
+            self._raw_banner(page, "fastfetch config", lambda: self._set_fetch(looks.fetch_of(data)))
+            return
+        looks.set_fetch(data, looks.fetch_of(data))     # presets from another version can lack settings
+        self.fetch_rows.build(data["fetch"])
+
+    def _set_fetch(self, s):
+        looks.set_fetch(self.work.data, s)
+        self._fill_fetch()
+        self.changed()
+
+    def _pick_fetch(self, change):
+        s = looks.fetch_of(self.work.data)
+        change(s)
+        self._set_fetch(s)
+
+    def _on_fetch_switch(self, row, _):
+        data = self.work.data
+        if row.get_active() == bool(data.get("fetch")):
+            return      # _fill_fetch() only showed what the preset has
+        if row.get_active():
+            if self.fetch_off:
+                data["fetch"] = self.fetch_off      # switched off a moment ago
+            else:
+                looks.set_fetch(data, fetch.load_settings())
+        else:
+            self.fetch_off = data.pop("fetch")
+        self._fill_fetch()
+        self.changed()
+
     # ------------------------------------------------------------------ layout page
     def _build_layout(self):
         self.layout_page = self._page("layout", "Panels", "view-grid-symbolic")
@@ -1188,7 +1318,7 @@ class Window(Adw.ApplicationWindow):
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=18, margin_bottom=24, margin_start=18, margin_end=18)
         cur = core.find_preset(core.current_preset_id() or "") if core.current_preset_id() else None
         col.append(label("Your looks", ("title-2",)))
-        col.append(label("Each preset is a whole desktop: wallpapers, colours, icons, panels and widgets, terminal and prompt. "
+        col.append(label("Each preset is a whole desktop: wallpapers, colours, icons, panels and widgets, terminal, prompt and fetch. "
                          "Applying one always saves a restore point first, so you can go back.", ("dim-label",), wrap=True))
         fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=16, row_spacing=16, max_children_per_line=5,
                          min_children_per_line=1, margin_top=12, homogeneous=True, valign=Gtk.Align.START)
@@ -1209,13 +1339,13 @@ class Window(Adw.ApplicationWindow):
                               body="A restore point of your current desktop is saved first.")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         checks = {}
-        has_layout = preset.data.get("layout", {}).get("captured")
+        missing = core.missing_parts(preset)
         lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         lb.add_css_class("boxed-list")
         for pid, (title, sub) in core.PARTS.items():
-            row = Adw.ActionRow(title=title, subtitle=sub if (pid != "layout" or has_layout) else "Not saved in this preset")
-            cb = Gtk.CheckButton(active=(pid != "layout" or bool(has_layout)), valign=Gtk.Align.CENTER)
-            if pid == "layout" and not has_layout:
+            row = Adw.ActionRow(title=title, subtitle="Not saved in this preset" if pid in missing else sub)
+            cb = Gtk.CheckButton(active=pid not in missing, valign=Gtk.Align.CENTER)
+            if pid in missing:
                 cb.set_sensitive(False)
                 row.set_sensitive(False)
             row.add_prefix(cb)
@@ -1253,8 +1383,8 @@ class Window(Adw.ApplicationWindow):
                 else:
                     self.toast(label_done or f"“{preset.name}” applied")
             self.refresh()
-            if self.stack.get_visible_child_name() == "restore":
-                self.fill_restore()
+            if self.stack.get_visible_child_name() in ("restore", "fetch"):     # what these show can be different now
+                self._on_tab()
         bg(lambda: core.apply(preset, parts, log, restore_point), done)
 
     def undo_last(self):
@@ -1264,7 +1394,7 @@ class Window(Adw.ApplicationWindow):
 
     def ask_snapshot(self):
         dlg = Adw.AlertDialog(heading="Save current desktop",
-                              body="Saves your wallpapers, colours, icons, panels, widgets, desktop icons, kitty and shell files exactly as they are now.")
+                              body="Saves your wallpapers, colours, icons, panels, widgets, desktop icons, fetch, kitty and shell files exactly as they are now.")
         entry = Gtk.Entry(text=f"My setup {datetime.now():%b %d}", activates_default=True)
         dlg.set_extra_child(entry)
         dlg.add_response("cancel", "Cancel")
@@ -1366,7 +1496,8 @@ class Window(Adw.ApplicationWindow):
         for b in bs:
             ts = datetime.fromisoformat(b.data["created"])
             r = Adw.ActionRow(title=GLib.markup_escape_text(b.data.get("description") or "Restore point"),
-                              subtitle=ts.strftime("%A %d %B, %H:%M") + " · wallpapers, colours, panels, terminal, shell")
+                              subtitle=ts.strftime("%A %d %B, %H:%M") + " · wallpapers, colours, panels, terminal, shell"
+                              + (", fetch" if b.data.get("fetch") else ""))
             star = Gtk.ToggleButton(icon_name="starred-symbolic" if b.data.get("keep") else "non-starred-symbolic",
                                     active=bool(b.data.get("keep")), valign=Gtk.Align.CENTER, tooltip_text="Keep forever")
             star.add_css_class("flat")
@@ -1410,7 +1541,7 @@ class Window(Adw.ApplicationWindow):
         ids = [p.data.get("builtin") or p.id for p in presets]
         names = [p.name for p in presets]
         g = Adw.PreferencesGroup(title="Automatic switching",
-                                 description="Switch looks at set times. Scheduled switches change wallpapers, colours, terminal and prompt, never panels.")
+                                 description="Switch looks at set times. Scheduled switches change wallpapers, colours, terminal, prompt and fetch, never panels.")
         en = Adw.SwitchRow(title="Switch automatically", active=s["enabled"])
         g.add(en)
         page.add(g)

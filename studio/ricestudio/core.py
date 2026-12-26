@@ -72,6 +72,7 @@ PARTS = {  # id -> (label, description)
     "layout": ("Panels, widgets and desktop icons", "Restarts the Plasma shell for a moment"),
     "terminal": ("Terminal (kitty)", "Colours, font, transparency"),
     "shell": ("Shell and prompt", "zsh setup and the starship prompt"),
+    "fetch": ("Fetch", "fastfetch logo, animation and info lines"),
 }
 
 for d in (PRESETS, BACKUPS, THUMBS):
@@ -781,6 +782,9 @@ def capture_current(name, dest_root=PRESETS, description=""):
     p.save()
     capture_layout(dest)
     capture_cli(dest)
+    from . import fetch
+    data["fetch"] = fetch.capture(dest, exact=dest_root == BACKUPS)
+    p.save()
     if dest_root != BACKUPS:   # restore points stay on this computer, named presets may move
         try:
             bundle_assets(p)
@@ -1066,7 +1070,8 @@ def preset_needs(preset, layout=True):
 
 def bundle_assets(preset):
     """Copy what only this computer has into the preset (assets/): themes and widgets installed in the home
-    folder, own wallpaper pictures and converted live wallpapers. Applying it elsewhere puts them back."""
+    folder, own wallpaper pictures, converted live wallpapers and the fetch logo's picture or font. Applying it
+    elsewhere puts them back."""
     out = preset.path / "assets"
     for kind, name in preset_needs(preset):
         if any(kind in kinds and re.match(pat, name) for pat, kinds, _ in THEME_SOURCES):
@@ -1101,6 +1106,12 @@ def bundle_assets(preset):
             if f.is_file() and not shared and not (out / "walls" / f.name).exists():
                 (out / "walls").mkdir(parents=True, exist_ok=True)
                 shutil.copy2(f, out / "walls" / f.name)
+    logo = (preset.data.get("fetch") or {}).get("logo") or {}
+    used = logo.get({"image": "image", "text": "font"}.get(logo.get("source"))) or ""
+    f = Path(used)
+    if "/" in used and f.is_file() and RES not in f.parents and not (out / "fetch" / f.name).exists():
+        (out / "fetch").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, out / "fetch" / f.name)
 
 def _live_media(cfg, preset_dir, log):
     """Live wallpaper settings with the converted animation found again (or copied back from the preset)."""
@@ -1459,12 +1470,20 @@ def apply_shell(preset, log):
     _fetch_hook(log)
     log(f"Prompt: {sh.get('prompt', 'informative')}")
 
+def _apply_fetch(preset, log):
+    from . import fetch
+    fetch.use_saved(preset.data["fetch"], preset.path, log)
+
+def missing_parts(preset):
+    """Parts this preset has nothing saved for: applying it leaves them as they are."""
+    d = preset.data
+    return {p for p, saved in (("layout", (d.get("layout") or {}).get("captured")), ("fetch", d.get("fetch"))) if not saved}
+
 def apply(preset, parts=None, log=print, restore_point=True):
     parts = set(parts or PARTS)
     if preset.data["terminal"].get("mode") == "raw" or preset.data["shell"].get("mode") == "raw":
         pass
-    if "layout" in parts and not preset.data.get("layout", {}).get("captured"):
-        parts.discard("layout")
+    parts -= missing_parts(preset)
     if restore_point:
         log("Saving a restore point first…")
         make_restore_point(f"Before applying {preset.name}")
@@ -1486,7 +1505,8 @@ def apply(preset, parts=None, log=print, restore_point=True):
              ("wallpaper", lambda: apply_wallpapers(preset.data["desktop"], log, preset.path)),
              ("theme", lambda: apply_theme(preset.data["desktop"], log)),
              ("terminal", lambda: apply_terminal(preset, log)),
-             ("shell", lambda: apply_shell(preset, log))]
+             ("shell", lambda: apply_shell(preset, log)),
+             ("fetch", lambda: _apply_fetch(preset, log))]
     for part, fn in steps:
         if part in parts:
             try:

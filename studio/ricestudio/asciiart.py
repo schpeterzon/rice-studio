@@ -411,8 +411,10 @@ def colorize(grid, colors, mode="horizontal"):
 ANSI_BASIC = {30: (40, 42, 54), 31: (237, 94, 104), 32: (126, 201, 112), 33: (233, 196, 106), 34: (102, 153, 238),
               35: (198, 120, 221), 36: (86, 182, 194), 37: (220, 223, 228)}
 
-def parse_ansi(text):
-    """ANSI coloured text -> grid (used for fastfetch's own distro logos)."""
+def parse_ansi(text, basic=None):
+    """ANSI coloured text -> grid (used for fastfetch's own distro logos). basic: a palette's 16 colours by
+    their codes, 30 to 37 and 90 to 97."""
+    basic = basic or {**ANSI_BASIC, **{c + 60: mix(v, (255, 255, 255), 0.25) for c, v in ANSI_BASIC.items()}}
     grid, fg, bold = [], None, False
     for line in text.replace("\r", "").split("\n"):
         row, i = [], 0
@@ -428,10 +430,8 @@ def parse_ansi(text):
                             fg, bold = None, False
                         elif c == 1:
                             bold = True
-                        elif 30 <= c <= 37:
-                            fg = ANSI_BASIC[c]
-                        elif 90 <= c <= 97:
-                            fg = mix(ANSI_BASIC[c - 60], (255, 255, 255), 0.25)
+                        elif c in basic:
+                            fg = basic[c]
                         elif c == 38 and j + 4 < len(codes) and codes[j + 1] == 2:
                             fg = tuple(codes[j + 2:j + 5]); j += 4
                         elif c == 38 and j + 2 < len(codes) and codes[j + 1] == 5:

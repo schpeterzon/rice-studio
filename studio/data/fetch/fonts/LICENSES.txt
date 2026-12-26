@@ -1,0 +1,77 @@
+Fonts that come with Rice Studio, for the text logos in Fetch.
+Each font keeps its own licence; the full texts are next to this file.
+
+Berkshire Swash
+  file     BerkshireSwash-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2012 by Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com), with Reserved Font Name "Berkshire Swash"
+
+Chicle
+  file     Chicle-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2007 Angel Koziupa (sudtipos@sudtipos.com), Copyright (c) 2007 Alejandro Paul (sudtipos@sudtipos.com), with Reserved Font Name "Chicle"
+
+Creepster
+  file     Creepster-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2011, Font Diner, Inc (diner@fontdiner.com), with Reserved Font Names "Creepster"
+
+Damion
+  file     Damion-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright 2014 The Damion Project Authors (https://github.com/googlefonts/damionFont)
+
+Leckerli One
+  file     LeckerliOne-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2011 Gesine Todt (www.gesine-todt.de), with Reserved Font Names "Leckerli"
+
+Lobster
+  file     Lobster-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright 2010 The Lobster Project Authors (https://github.com/impallari/The-Lobster-Font), with Reserved Font Name "Lobster".
+
+Modak
+  file     Modak-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2014, Ek Type. All rights reserved.
+
+Molle
+  file     Molle-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2011, Sorkin Type Co (www.sorkintype.com) with Reserved Font Name "Molle"
+
+New Rocker
+  file     NewRocker-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2012, Pablo Impallari (www.impallari.com|impallari@gmail.com), Copyright (c) 2012, Brenda Gallo (gbrenda1987@gmail.com), Copyright (c) 2012, Rodrigo Fuenzalida (www.rfuenzalida.com|hello@rfuenzalida.com), with Reserved Font Name 'New Rocker'
+
+Oleo Script
+  file     OleoScript-Bold.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2012, Soytutype (contact@soytutype.com.ar|soytutype@gmail.com), with reserved fontname 'Oleo'
+
+Press Start 2P
+  file     PressStart2P-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font Name "Press Start 2P"
+
+Racing Sans One
+  file     RacingSansOne-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2012, Pablo Impallari (www.impallari.com|impallari@gmail.com) and Rodrigo Fuenzalida (www.rfuenzalida.com), with Reserved Font Name Racing Sans.
+
+Shrikhand
+  file     Shrikhand-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2015 Jonny Pinhorn (jonpinhorn.typedesign@gmail.com)
+
+Slackey
+  file     Slackey-Regular.ttf
+  licence  Apache License 2.0 (Apache-2.0.txt)
+  Copyright (c) 2010 by Font Diner, Inc DBA Sideshow. All rights reserved.
+
+Spicy Rice
+  file     SpicyRice-Regular.ttf
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com), with Reserved Font Name "Spicy Rice"

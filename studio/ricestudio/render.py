@@ -1,4 +1,4 @@
-"""Cairo drawings: the multi-monitor desktop preview and the terminal preview."""
+"""Cairo drawings: the multi-monitor desktop preview, the terminal preview and the fetch thumbnails."""
 import getpass, json, math, os, socket
 import cairo
 import gi
@@ -6,7 +6,7 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo
 
-from . import core
+from . import asciiart, core
 
 _surf_cache = {}
 
@@ -76,8 +76,9 @@ def text(cr, s, x, y, size, color, bold=False, family="Inter, Cantarell, sans", 
 
 
 # ---------------------------------------------------------------- desktop preview
-def draw_desktop(cr, W, H, preset, screen_list=None, layout=None, dark_bg=True):
-    """Draws every screen in its real arrangement with wallpaper, panels, widgets and two windows."""
+def draw_desktop(cr, W, H, preset, screen_list=None, layout=None, dark_bg=True, fetch=None):
+    """Draws every screen in its real arrangement with wallpaper, panels, widgets and two windows. fetch: what
+    fetch.preview() returned for this preset."""
     d = preset.data["desktop"]
     scr = screen_list or preset.data.get("screens") or core.screens()
     if layout is None:
@@ -153,7 +154,7 @@ def draw_desktop(cr, W, H, preset, screen_list=None, layout=None, dark_bg=True):
         # windows: a terminal on the first 16:9 screen, a file manager on the first wide screen
         wide = s["w"] / s["h"] > 2
         if n == 0 or (wide and not any(o["w"] / o["h"] > 2 for o in order[:n])):
-            _draw_window(cr, x, y, w, h, ks, preset, sc, accent, "terminal" if not wide else "files")
+            _draw_window(cr, x, y, w, h, ks, preset, sc, accent, "terminal" if not wide else "files", fetch)
         # panels
         if layout:
             for p in layout["panels"]:
@@ -241,12 +242,12 @@ def _draw_panel(cr, x, y, w, h, k, p, sc, accent):
             end -= unit * 0.9
             icon(end, unit * 0.6, sc["window_fg"], 0.35)
 
-def _draw_window(cr, x, y, w, h, k, preset, sc, accent, kind):
+def _draw_window(cr, x, y, w, h, k, preset, sc, accent, kind, fetch=None):
     tcol = preset.data["terminal"]["colors"]
     if kind == "terminal":
         ww, wh = w * 0.42, h * 0.48
         wx, wy = x + w * 0.29, y + h * 0.2
-        draw_terminal(cr, wx, wy, ww, wh, preset, scale=max(0.18, wh / 520), chrome=True)
+        draw_terminal(cr, wx, wy, ww, wh, preset, scale=max(0.18, wh / 520), chrome=True, fetch=fetch)
     else:
         ww, wh = w * 0.36, h * 0.55
         wx, wy = x + w * 0.32, y + h * 0.16
@@ -356,14 +357,119 @@ def _draw_tabs(cr, x, y, w, tb, pad, fs, font, t, acc, style):
         if tx > x + w - fs * 6:
             break
 
-def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
+# frames are drawn as lines from the middle of the cell, so that they join up as they do in kitty
+BOX = {"│": "ud", "─": "lr", "╭": "dr", "╮": "dl", "╰": "ur", "╯": "ul", "├": "udr", "└": "ur", "┌": "dr", "┐": "dl", "┘": "ul"}
+DOTS = [(0, 0, 0x01), (0, 1, 0x02), (0, 2, 0x04), (1, 0, 0x08), (1, 1, 0x10), (1, 2, 0x20), (0, 3, 0x40), (1, 3, 0x80)]
+
+def _cells(cr, family, fs):
+    """A text layout with exact (not rounded) positions, and the width and height of a kitty cell."""
+    lay = PangoCairo.create_layout(cr)
+    ctx = lay.get_context()
+    opts = cairo.FontOptions()
+    opts.set_hint_metrics(cairo.HINT_METRICS_OFF)
+    PangoCairo.context_set_font_options(ctx, opts)
+    ctx.set_round_glyph_positions(False)
+    fd = Pango.FontDescription()
+    fd.set_family(family)
+    fd.set_absolute_size(max(1, fs) * Pango.SCALE)
+    lay.set_font_description(fd)
+    lay.set_text("0" * 20, -1)
+    w, h = lay.get_size()
+    return lay, w / Pango.SCALE / 20, h / Pango.SCALE * 1.12   # kitty.conf: modify_font cell_height 112%
+
+def draw_grid(cr, grid, x, y, cw, ch, fg=(200, 204, 212), family="monospace", fs=None):
+    """A grid of [character, colour, background] cells (see asciiart). Blocks, braille and frames are drawn as
+    shapes, everything else as text."""
+    fs = fs or cw / 0.6
+    def paint(c):
+        cr.set_source_rgb(c[0] / 255, c[1] / 255, c[2] / 255)
+    cr.save()
+    cr.set_antialias(cairo.ANTIALIAS_NONE)
+    for r, row in enumerate(grid):
+        for n in (0, 1):                # upper and lower half of the line
+            top, end = y + (r + n / 2) * ch, y + (r + n / 2 + 0.5) * ch
+            start = last = None
+            for c in range(len(row) + 1):
+                col = None
+                if c < len(row):
+                    s, f, b = row[c]
+                    col = (f or fg) if s == "█" or s == "▀▄"[n] else b
+                if col != last:
+                    if last:
+                        paint(last)
+                        cr.rectangle(x + start * cw, top, (c - start) * cw, end - top)
+                        cr.fill()
+                    start, last = c, col
+    cr.set_antialias(cairo.ANTIALIAS_DEFAULT)
+    lay = _cells(cr, family, fs)[0]
+    cr.set_line_width(max(1, fs * 0.07))
+    for r, row in enumerate(grid):
+        c, top = 0, y + r * ch
+        while c < len(row):
+            s, f = row[c][0], row[c][1] or fg
+            left = x + c * cw
+            if s in " █▀▄":
+                c += 1
+                continue
+            paint(f)
+            if s in BOX:
+                mx, my, d = left + cw / 2, top + ch / 2, BOX[s]
+                ends = {"u": (mx, top), "d": (mx, top + ch), "l": (left, my), "r": (left + cw, my)}
+                if s in "╭╮╰╯":
+                    v, h = ends[d[0]], ends[d[1]]
+                    cr.move_to(*v)
+                    cr.line_to(mx, my + (cw / 2 if d[0] == "d" else -cw / 2))
+                    cr.curve_to(mx, my, mx, my, *h)
+                else:
+                    for e in d:
+                        cr.move_to(mx, my)
+                        cr.line_to(*ends[e])
+                cr.stroke()
+                c += 1
+            elif 0x2800 <= ord(s) <= 0x28ff:
+                for dx, dy, bit in DOTS:
+                    if ord(s) - 0x2800 & bit:
+                        cr.new_sub_path()
+                        cr.arc(left + cw * (0.27 + 0.46 * dx), top + ch * (0.125 + 0.25 * dy), cw * 0.17, 0, 2 * math.pi)
+                cr.fill()
+                c += 1
+            else:                       # text of one colour; icons alone, they can be wider than a cell
+                e = c + 1
+                while ord(s) < 0xe000 and e < len(row) and row[e][0] not in BOX and row[e][0] not in "█▀▄" \
+                        and ord(row[e][0]) < 0x2800 and (row[e][0] == " " or (row[e][1] or fg) == f):
+                    e += 1
+                lay.set_text("".join(q[0] for q in row[c:e]).rstrip(" ").replace(" ", "\u00a0"), -1)
+                cr.move_to(left, top + (ch - lay.get_size()[1] / Pango.SCALE) / 2)
+                PangoCairo.show_layout(cr, lay)
+                c = e
+    cr.restore()
+
+def _palette_basic(t):
+    """The 16 colours of a palette, by the number an escape code has for them."""
+    rgb = lambda h: tuple(round(v * 255) for v in hex2rgb(h)[:3])
+    return {(30 if i < 8 else 82) + i: rgb(t[f"color{i}"]) for i in range(16)}
+
+def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True, fetch=None):
+    """fetch: what fetch.preview() returns. It is shown instead of a sample command, smaller when that is needed
+    to make it fit."""
     T = preset.data["terminal"]
     t = T["colors"]
     font = T.get("font", "Fira Code") if T.get("mode") != "raw" else "Fira Code"
     op = T.get("opacity", 0.92) if T.get("mode") != "raw" else 0.95
-    pad = T.get("padding", 14) * scale
-    fs = 15 * scale * (T.get("size", 12.5) / 12.5)
     raw = T.get("mode") == "raw"
+    first, again = _prompt_segments(preset)
+    fs = 15 * (T.get("size", 12.5) / 12.5)
+    pad = T.get("padding", 14)
+    if fetch:
+        info = asciiart.parse_ansi("\n".join(fetch["info"]), _palette_basic(t))
+        logo, (above, left, right) = fetch["logo"] or [], fetch["pad"] if fetch["logo"] else (0, 0, 0)
+        beside = left + len(logo[0]) + right if logo else 0
+        lines = max(len(info), above + len(logo))
+        cols = beside + max(len("".join(c[0] for c in row).rstrip()) for row in info)
+        _, cw, ch = _cells(cr, font + ", Symbols Nerd Font Mono", fs)
+        bars = (2.0 if T.get("titlebar") and not raw else 0) + (1.7 if chrome and T.get("tabs", "powerline") != "hidden" else 0)
+        scale = min(scale, w / (2 * pad + cols * cw), h / (bars * fs + 1.5 * pad + (lines + len(again)) * ch))
+    pad, fs = pad * scale, fs * scale
     # Corners as they will really look on this PC: rounded by the effect, by the title bar's
     # window theme (top corners), or square (kitty alone can't round its window)
     if raw:
@@ -431,29 +537,35 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
         cy += lh
         return cx
 
-    first, again = _prompt_segments(preset)
-    for i, segs in enumerate(first):
-        segs = list(segs)
-        if i == len(first) - 1:
-            segs = segs + [("eza --icons", t["foreground"], False)]
-        line(segs)
-    cols = [t["color4"], t["color4"], t["color2"], t["foreground"], t["color3"], t["color5"]]
-    names = [" src", " wallpapers", " install.sh", " README.md", " palettes.json", " preview.png"]
-    cx = cx0
-    for j, (nm, col) in enumerate(zip(names, cols)):
-        ww, _ = text(cr, (nm + "   ").replace(" ", "\u00a0"), cx, cy, fs, col, bold=j < 2, family=font + ", Symbols Nerd Font Mono")
-        cx += ww
-        if cx > x + w - pad - fs * 9 and j < len(names) - 1:
-            cx = cx0
-            cy += lh
-    cy += lh
-    # colour swatches row
-    sw = min((w - 2 * pad) / 16, fs * 1.6)
-    for i in range(16):
-        cr.set_source_rgba(*hex2rgb(t[f"color{i}"]))
-        rrect(cr, cx0 + (i % 8) * sw * 1.05 + (0 if i < 8 else 0), cy + (0 if i < 8 else sw * 0.62), sw * 0.95, sw * 0.55, 2)
-        cr.fill()
-    cy += sw * 1.35 + lh * 0.3
+    if fetch:
+        cw, lh = cw * scale, ch * scale
+        fg = tuple(round(v * 255) for v in hex2rgb(t["foreground"])[:3])
+        for grid, col, down in ((logo, left, above), (info, beside, 0)):
+            draw_grid(cr, grid, cx0 + col * cw, cy + down * lh, cw, lh, fg, font + ", Symbols Nerd Font Mono", fs)
+        cy += lines * lh
+    else:
+        for i, segs in enumerate(first):
+            segs = list(segs)
+            if i == len(first) - 1:
+                segs = segs + [("eza --icons", t["foreground"], False)]
+            line(segs)
+        cols = [t["color4"], t["color4"], t["color2"], t["foreground"], t["color3"], t["color5"]]
+        names = [" src", " wallpapers", " install.sh", " README.md", " palettes.json", " preview.png"]
+        cx = cx0
+        for j, (nm, col) in enumerate(zip(names, cols)):
+            ww, _ = text(cr, (nm + "   ").replace(" ", "\u00a0"), cx, cy, fs, col, bold=j < 2, family=font + ", Symbols Nerd Font Mono")
+            cx += ww
+            if cx > x + w - pad - fs * 9 and j < len(names) - 1:
+                cx = cx0
+                cy += lh
+        cy += lh
+        # colour swatches row
+        sw = min((w - 2 * pad) / 16, fs * 1.6)
+        for i in range(16):
+            cr.set_source_rgba(*hex2rgb(t[f"color{i}"]))
+            rrect(cr, cx0 + (i % 8) * sw * 1.05 + (0 if i < 8 else 0), cy + (0 if i < 8 else sw * 0.62), sw * 0.95, sw * 0.55, 2)
+            cr.fill()
+        cy += sw * 1.35 + lh * 0.3
     for i, segs in enumerate(again):
         end = line(segs)
     # cursor
@@ -473,6 +585,53 @@ def draw_terminal(cr, x, y, w, h, preset, scale=1.0, chrome=True):
         cr.stroke()
 
 
+# ---------------------------------------------------------------- thumbnails of looks, logos and fonts
+def draw_logo(cr, x, y, w, h, grid):
+    """A logo as large as it fits, in whole pixels when it is at least twice its own size: that keeps pixel art sharp."""
+    px = min(w / len(grid[0]), h / (2 * len(grid)))
+    px = int(px) if px >= 2 else px
+    draw_grid(cr, grid, x + round((w - px * len(grid[0])) / 2), y + round((h - 2 * px * len(grid)) / 2), px, 2 * px)
+
+def draw_fetch_card(cr, w, h, grid, back, fg="#c8ccd4", labels=(), wall=None, opacity=1.0, radius=9):
+    """One thumbnail: a logo, or a whole theme (logo and info lines, which are bars in the colours of `labels`).
+    With a wallpaper it is a terminal window on top of that."""
+    cr.save()
+    rrect(cr, 0, 0, w, h, radius)
+    cr.clip()
+    x, y, W, H = 0, 0, w, h
+    surf = _image(wall) if wall else None
+    if surf:
+        paint_cover(cr, surf, 0, 0, w, h)
+        x, y = round(w * 0.09), round(h * 0.13)
+        W, H = w - 2 * x, h - 2 * y
+        rrect(cr, x, y, W, H, radius / 2)
+        cr.set_source_rgba(*hex2rgb(back, max(0.5, opacity)))
+        cr.fill()
+    else:
+        cr.set_source_rgba(*hex2rgb(back))
+        cr.paint()
+    m = H * 0.12
+    if not labels:
+        if grid:
+            draw_logo(cr, x + m, y + m, W - 2 * m, H - 2 * m, grid)
+        cr.restore()
+        return
+    if grid:
+        draw_logo(cr, x + m, y + m, W * 0.52 - m, H - 2 * m, grid)
+    n = min(8, max(6, len(labels)))
+    step = (H - 2 * m) / n
+    bx, bw = x + W * 0.58, W * 0.42 - m
+    for i in range(n):
+        by, bh = y + m + (i + 0.25) * step, max(1.5, step * 0.42)
+        rrect(cr, bx, by, bw * 0.3, bh, bh / 2)
+        cr.set_source_rgba(*hex2rgb(labels[i * len(labels) // n]))
+        cr.fill()
+        rrect(cr, bx + bw * 0.38, by, bw * (0.62, 0.45, 0.55, 0.36, 0.5, 0.6, 0.4, 0.52)[i], bh, bh / 2)
+        cr.set_source_rgba(*hex2rgb(fg, 0.55))
+        cr.fill()
+    cr.restore()
+
+
 def render_preview_png(preset, path, W=1200, H=420):
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
@@ -481,6 +640,11 @@ def render_preview_png(preset, path, W=1200, H=420):
     g.add_color_stop_rgb(1, 0.07, 0.075, 0.09)
     cr.set_source(g)
     cr.paint()
-    draw_desktop(cr, W, H, preset)
+    from . import fetch
+    try:
+        own = fetch.preview_of(preset)
+    except Exception:       # a picture that is gone, for example: the terminal shows a sample command instead
+        own = None
+    draw_desktop(cr, W, H, preset, fetch=own)
     surf.write_to_png(str(path))
     return path

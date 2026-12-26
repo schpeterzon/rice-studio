@@ -1,4 +1,5 @@
-"""Terminal colour palettes. The four rice themes are read from data/kitty-themes; the rest are classics."""
+"""Terminal colour palettes. The four rice themes are read from data/kitty-themes; the rest are
+classics and the palettes of the ready-made looks."""
 from pathlib import Path
 
 RES = Path(__file__).resolve().parent.parent / "data"
@@ -36,6 +37,23 @@ CLASSIC = {
                    "f2e9e1 b4637a 286983 ea9d34 56949f 907aa9 d7827e 575279 9893a5 b4637a 286983 ea9d34 56949f 907aa9 d7827e 575279"),
 }
 
+# the palettes of the ready-made looks (looks.py)
+def _l(name, bg, fg, accent, cursor, selection, c):
+    return dict(_p(name, bg, fg, accent, c), cursor=cursor, selection_background=selection)
+
+LOOK = {
+    "depths": _l("Depths", "#04100f", "#d5ece6", "#00d4a8", "#ffb454", "#12433b",
+        "12302c ff7a85 3ddc97 f2c572 4cc9f0 b6a1ff 00d4b0 b9d3cd 79a79e ff9aa2 7cf0bb ffd894 7ddcff cdbdff 5ff2d6 f1fffb"),
+    "energy": _l("Energy", "#050a02", "#dfeccf", "#a4e400", "#c6ff3d", "#2c4207",
+        "1a2410 ff5c57 a4e400 f4e04d 6fc3df d58cff 4fe0b0 c3d0b2 8aa36c ff8a80 c6ff3d fff27a 9adcf0 e5b3ff 86f5cf f8ffe9"),
+    "hell": _l("Hell", "#0e0404", "#f3dcd0", "#ff6a2b", "#ffc24b", "#4a1710",
+        "2b0f0c ff4336 c9b458 ffb13d ff8a4c e0607e f0a37a d9bdb0 b08274 ff7a66 e3d07a ffd27a ffab7a ff8fa6 ffc9a3 fff3ea"),
+    "neptune": _l("Neptune", "#070b1d", "#d3dcff", "#7f9cf5", "#ff9e64", "#223066",
+        "151c3a e07a8a 7fd1a8 e6c98a 7f9cf5 b49cff 5fd4c4 b8bdd6 8290d0 ff95a3 9ae8c0 f2dca8 9fb6ff ccb8ff 7fe8da eef0ff"),
+    "glass": _l("Glass", "#000000", "#f2f5f7", "#5eead4", "#ffffff", "#2f4a48",
+        "22282c ff8a93 8fe3b0 f3d58a 9cc9ff cdb8ff 5eead4 d5dbe0 b4bfc6 ffa9b0 b2f0ca ffe5ab bcdcff dfd0ff 93f5e6 ffffff"),
+}
+
 def _read_kitty(path):
     d = {}
     for line in path.read_text().splitlines():
@@ -58,6 +76,7 @@ def all_palettes():
             d[f"color{i}"] = k[f"color{i}"]
         out[pid] = d
     out.update(CLASSIC)
+    out.update(LOOK)
     return out
 
 def palette_copy(pid):

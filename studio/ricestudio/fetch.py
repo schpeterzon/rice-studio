@@ -18,6 +18,9 @@ FDATA = core.DATA / "fetch"
 SETTINGS = FDATA / "settings.json"
 ANIM = FDATA / "anim.json"
 BACKUPS = FDATA / "backups"
+PICTURES = FDATA / "pictures"        # logo files that came with a preset from another computer
+OWN = core.RES / "fetch"             # logo pictures and fonts that come with the app
+FILES = (FF_CONF, LOGO_FILE, ANIM)   # what Apply writes, apart from the settings
 ORIGINAL = FF_DIR / "config.jsonc.before-rice-studio"
 MARK = "// Made by Rice Studio (Fetch tab). Your previous config: config.jsonc.before-rice-studio"
 FPS = 24
@@ -114,27 +117,55 @@ def install_start_hook(mode=None, log=print):
             fish.write_text(new)
     log(f"New terminals show: {START[mode].lower()}")
 
-def load_settings():
-    s = default_settings()
-    if SETTINGS.exists():
-        try:
-            saved = json.loads(SETTINGS.read_text())
-            s["logo"].update(saved.get("logo", {}))
-            s["info"].update(saved.get("info", {}))
-            s["start"] = saved.get("start", "anim")
-            if saved.get("modules"):
-                known = {m["id"] for m in saved["modules"]}
-                s["modules"] = [m for m in saved["modules"] if m["id"] in MOD] + [m for m in s["modules"] if m["id"] not in known]
-        except (ValueError, OSError):
-            pass
+def merged(saved):
+    """Saved settings on top of the defaults (older files lack newer keys and info lines)."""
+    s, saved = default_settings(), copy.deepcopy(saved)
+    s["logo"].update(saved.get("logo") or {})
+    s["info"].update(saved.get("info") or {})
+    s["start"] = saved.get("start", "anim")
+    if saved.get("modules"):
+        known = {m["id"] for m in saved["modules"]}
+        s["modules"] = [m for m in saved["modules"] if m["id"] in MOD] + [m for m in s["modules"] if m["id"] not in known]
     return s
+
+def load_settings():
+    try:
+        return merged(json.loads(SETTINGS.read_text()))
+    except (ValueError, OSError):
+        return default_settings()
 
 def save_settings(s):
     FDATA.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(s, indent=2, ensure_ascii=False))
 
+def set_start(mode, log=print):
+    """Change only what new terminals show. Edits that are not applied yet stay out of the saved settings."""
+    s = load_settings()
+    s["start"] = mode
+    save_settings(s)
+    install_start_hook(mode, log)
+
+def stamp():
+    """Changes whenever the saved settings do: a preset, a restore point or the command line can write them too."""
+    try:
+        return SETTINGS.stat().st_mtime_ns
+    except OSError:
+        return 0
+
 
 # ------------------------------------------------------------ logo
+def find_file(path, preset_dir=None):
+    """A logo's picture or font file, found again on another computer or after a reinstall. A font name
+    without a slash (sans:bold) comes back unchanged, and so does a file that is nowhere to be found."""
+    path = str(path or "")
+    if "/" not in path:
+        return path
+    p = Path(path)
+    tries = [core.locate(path)] + ([Path(preset_dir) / "assets/fetch" / p.name] if preset_dir else []) + [PICTURES / p.name]
+    if p.parent.name in ("logos", "fonts", "fetch-logos"):
+        tries += [OWN / "logos" / p.name, OWN / "fonts" / p.name]
+    return next((str(t) for t in tries if t and t.exists()), path)
+
 def logo_grid(L, frame=None):
     src = L["source"]
     if src == "none":
@@ -144,11 +175,14 @@ def logo_grid(L, frame=None):
         return g if L["gradient"] == "original" else aa.colorize(g, L["colors"], L["gradient"])
     rows = int(L.get("rows", 10))
     if src == "text":
-        px = aa.pixels_from_text(L.get("text") or "RICE", rows, L.get("font") or "sans:bold")
+        px = aa.pixels_from_text(L.get("text") or "RICE", rows, find_file(L.get("font")) or "sans:bold")
     elif src == "image":
-        if not L.get("image") or not Path(L["image"]).exists():
+        pic = find_file(L.get("image"))
+        if not pic:
             raise RuntimeError("Choose a picture for the logo")
-        px = aa.pixels_from_image(L["image"], rows, frame)
+        if not Path(pic).exists():
+            raise RuntimeError(f"The picture {Path(pic).name} is gone, choose another one for the logo")
+        px = aa.pixels_from_image(pic, rows, frame)
     else:
         px = aa.pixels_from_shape(L.get("shape", "orbit"), rows)
     g = aa.grid_from_pixels(px, L.get("style", "blocks"))
@@ -164,8 +198,9 @@ def build_logo(L):
     g = aa.pad(g)
     H, W = len(g), len(g[0])
     eff = L.get("effect", "none")
-    if eff == "gif" and L["source"] == "image" and aa.image_frame_count(L["image"]) > 1:
-        n = min(48, aa.image_frame_count(L["image"]))
+    count = aa.image_frame_count(find_file(L["image"])) if eff == "gif" and L["source"] == "image" else 1
+    if count > 1:
+        n = min(48, count)
         grids = []
         for i in range(n):
             gi = aa.pad(logo_grid(L, frame=i))
@@ -256,20 +291,24 @@ def preview_dir():
     d.mkdir(exist_ok=True)
     return d
 
+def _keep_config(log):
+    """Before the config is replaced: the first one that is your own is kept for good, the others as dated copies."""
+    if not FF_CONF.exists():
+        return
+    if not is_applied() and not ORIGINAL.exists():
+        shutil.copy2(FF_CONF, ORIGINAL)
+        log(f"Your previous fastfetch config is saved as {ORIGINAL.name}")
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(FF_CONF, BACKUPS / time.strftime("config-%Y%m%d-%H%M%S.jsonc"))
+    for old in sorted(BACKUPS.glob("config-*.jsonc"))[:-20]:
+        old.unlink()
+
 def apply(s, log=print):
     if not shutil.which("fastfetch"):
         log("Note: fastfetch is not installed yet (it comes with ./setup.sh --shell)")
+    logo = build_logo(s["logo"])   # first: nothing is touched when the logo can't be drawn
     FF_DIR.mkdir(parents=True, exist_ok=True)
-    BACKUPS.mkdir(parents=True, exist_ok=True)
-    if FF_CONF.exists():
-        txt = FF_CONF.read_text(errors="replace")
-        if not txt.startswith("// Made by Rice Studio") and not ORIGINAL.exists():
-            shutil.copy2(FF_CONF, ORIGINAL)
-            log(f"Your previous fastfetch config is saved as {ORIGINAL.name}")
-        shutil.copy2(FF_CONF, BACKUPS / time.strftime("config-%Y%m%d-%H%M%S.jsonc"))
-        for old in sorted(BACKUPS.glob("config-*.jsonc"))[:-20]:
-            old.unlink()
-    logo = build_logo(s["logo"])
+    _keep_config(log)
     LOGO_FILE.write_text("\n".join(logo["frames"][-1]) + "\n")
     FF_CONF.write_text(fastfetch_config(s, logo, LOGO_FILE))
     FDATA.mkdir(parents=True, exist_ok=True)
@@ -290,6 +329,102 @@ def restore_original(log=print):
 
 def is_applied():
     return FF_CONF.exists() and FF_CONF.read_text(errors="replace").startswith("// Made by Rice Studio")
+
+
+# ------------------------------------------------------------ in presets and restore points
+# preset.json "fetch": {"mode": "generated" | "raw", "logo", "info", "modules"}. Presets without it leave the
+# fetch alone. "raw" is an exact copy of the files in cli/fastfetch/ (restore points, and a config of your own).
+def capture(dest, exact=False):
+    """The fetch as it is now, for preset.json: settings that can be edited, or an exact copy of the files."""
+    ours, out = is_applied(), {"mode": "raw"}
+    if ours or (exact and SETTINGS.exists()):
+        s = load_settings()
+        out.update({k: s[k] for k in ("logo", "info", "modules")})
+    if ours and not exact:
+        return dict(out, mode="generated")
+    folder = Path(dest) / "cli/fastfetch"
+    for f in FILES if ours else (FF_CONF,):
+        if f.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, folder / f.name)
+    return out
+
+def _made_here(folder):
+    """Whether an exact copy fits this computer: the files we write contain the path of the home folder."""
+    try:
+        return json.loads((folder / ANIM.name).read_text()).get("config") == str(FF_CONF)
+    except (OSError, ValueError):
+        return True
+
+def _keep_file(path, preset_dir):
+    """A picture or font that only the preset has is copied out of it, so the logo survives deleting the preset."""
+    p = Path(path)
+    if "/" not in path or Path(preset_dir) not in p.parents:
+        return path
+    PICTURES.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(p, PICTURES / p.name)
+    return str(PICTURES / p.name)
+
+def use_saved(d, preset_dir, log=print):
+    """Apply what capture() or the preset editor saved. What new terminals show (animated, still or nothing)
+    is not part of a preset and stays as it is."""
+    s = dict(merged(d), start=start_mode())
+    folder = Path(preset_dir) / "cli/fastfetch"
+    if d.get("mode") != "raw" or (d.get("logo") and not _made_here(folder)):
+        for key in ("image", "font"):
+            s["logo"][key] = _keep_file(find_file(s["logo"].get(key), preset_dir), preset_dir)
+        apply(s, log)
+        return
+    _keep_config(log)
+    if (folder / FF_CONF.name).exists():
+        FF_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(folder / FF_CONF.name, FF_CONF)
+    elif is_applied():
+        FF_CONF.unlink()   # there was no config of your own: fastfetch uses its defaults again
+    for f in (LOGO_FILE, ANIM):
+        if is_applied() and (folder / f.name).exists():
+            f.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(folder / f.name, f)
+    if not is_applied() and ANIM.exists():
+        ANIM.unlink()
+    if d.get("logo"):
+        save_settings(s)
+    log("Your saved fetch is back")
+
+
+# ------------------------------------------------------------ drawing it in the preset editor
+_previews = {}
+
+def preview(s, font=""):
+    """What a new terminal shows, for render.draw_terminal(): the logo's cells, the space around them and this
+    computer's info lines. font is what the terminal font line says."""
+    s = merged(s)
+    key = json.dumps([s["logo"], s["info"], s["modules"], font])
+    if key not in _previews:
+        g = logo_grid(s["logo"])
+        cfg = json.loads(fastfetch_config(s, {"width": 0}, "").split("\n", 1)[1])
+        known = {"terminal": "kitty", "terminalfont": font, "shell": "zsh"}    # fastfetch would describe this app
+        for m in cfg["modules"]:
+            if known.get(m["type"]):
+                m["type"], m["format"] = "custom", known[m["type"]]
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonc", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False)
+            f.flush()
+            info = info_lines(f.name) if cfg["modules"] else [""]
+        while len(_previews) > 40:
+            _previews.pop(next(iter(_previews)))
+        _previews[key] = {"logo": aa.pad(g) if g else None, "pad": ((s["logo"].get("padding") or [1, 2, 3]) + [0, 0, 0])[:3], "info": info}
+    return _previews[key]
+
+def preview_of(preset):
+    """preview() of a preset's own fetch. None when it has none, or only a copy of a config that isn't ours."""
+    d, t = preset.data.get("fetch") or {}, preset.data["terminal"]
+    if not d.get("logo"):
+        return None
+    s = merged(d)
+    for key in ("image", "font"):
+        s["logo"][key] = find_file(s["logo"].get(key), preset.path)
+    return preview(s, f"{t.get('font', '')} ({t.get('size', 12.5):g}pt)")
 
 
 # ------------------------------------------------------------ composing (same layout rice-fetch prints)

@@ -5,9 +5,9 @@ from pathlib import Path
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from . import asciiart, core, fetch, live
+from . import asciiart, core, fetch, live, looks, render
 
 CSS = """
 .fetch-preview { font-family: "Fira Code", "Symbols Nerd Font Mono", monospace; font-size: 9.5pt;
@@ -317,17 +317,252 @@ def ansi_markup(lines):
         out.append("".join(parts))
     return "\n".join(out)
 
+class FetchCard(Gtk.Button):
+    """A thumbnail with a name under it, for a look, theme, logo or font."""
+    def __init__(self, name, tooltip, cb):
+        super().__init__(tooltip_text=tooltip)
+        self.add_css_class("flat")
+        self.add_css_class("palette-btn")
+        self.picture = {}
+        self.area = Gtk.DrawingArea(content_width=128, content_height=84, hexpand=True)
+        self.area.set_draw_func(lambda _, cr, w, h: self.picture and render.draw_fetch_card(cr, w, h, **self.picture))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.append(self.area)
+        box.append(Gtk.Label(label=name, css_classes=["caption"], ellipsize=Pango.EllipsizeMode.END))
+        self.set_child(box)
+        self.connect("clicked", lambda *_: cb())
+
+    def draw(self, **picture):
+        """picture: what render.draw_fetch_card() needs besides the size."""
+        self.picture = picture
+        self.area.queue_draw()
+
+    def select(self, on):
+        (self.add_css_class if on else self.remove_css_class)("selected")
+
+def card_box(cards):
+    fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=3, max_children_per_line=4,
+                     column_spacing=6, row_spacing=6, homogeneous=True)
+    for c in cards:
+        fb.append(c)
+    return fb
+
+class Gallery(Adw.PreferencesGroup):
+    """Ready-made themes, logos and fonts. settings() returns what they are compared with, or None when nothing is
+    selected. pick(change) has to call change(settings) and show the result."""
+    KINDS = {"themes": ("Themes", looks.use_theme, looks.current_theme), "logos": ("Logos", looks.use_logo, looks.current_logo),
+             "fonts": ("Fonts", looks.use_font, looks.current_font)}
+    pictures = {}   # logos that are the same for everyone, shared by the Fetch tab and the preset editor
+
+    def __init__(self, settings, pick, about):
+        super().__init__(title="Ready-made", description=about)
+        self.settings, self.word, self.cards = settings, None, {}
+        names = {"themes": {k: L["name"] for k, L in looks.LOOKS.items()}, "logos": {k: looks.logo_name(k) for k in looks.LOGOS},
+                 "fonts": {k: name for k, (name, _) in looks.FONTS.items()}}
+        tabs, stack = Adw.ToggleGroup(homogeneous=True, margin_bottom=10), Gtk.Stack(vhomogeneous=False)
+        for kind, (title, use, _) in self.KINDS.items():
+            tabs.add(Adw.Toggle(label=title, name=kind))
+            self.cards[kind] = {k: FetchCard(name, None, lambda use=use, k=k: pick(lambda s: use(s, k))) for k, name in names[kind].items()}
+            stack.add_named(card_box(self.cards[kind].values()), kind)
+        tabs.set_active_name("themes")
+        tabs.connect("notify::active-name", lambda t, _: stack.set_visible_child_name(t.get_active_name()))
+        self.add(tabs)
+        self.add(stack)
+
+    def refresh(self):
+        """Mark what the settings contain, and draw the words again when your own word or its colours changed."""
+        s = self.settings()
+        for kind, (_, _, current) in self.KINDS.items():
+            now = current(s) if s else None
+            for k, card in self.cards[kind].items():
+                card.select(k == now)
+        s = copy.deepcopy(s or fetch.load_settings())
+        word = json.dumps([s["logo"].get(k) for k in ("text", "colors", "gradient")])
+        if word == self.word:
+            return
+        self.word = word
+        def show(card, picture):
+            if self.word == word:
+                card.draw(**picture)
+            return False
+        def work():
+            for kind, (_, use, _) in self.KINDS.items():
+                for k, card in self.cards[kind].items():
+                    t = copy.deepcopy(s)
+                    use(t, k)
+                    L = t["logo"]
+                    key = L["image"] if L["source"] == "image" else None
+                    try:
+                        grid = self.pictures.get(key) or fetch.logo_grid(L)
+                    except Exception:   # the card then has only its name
+                        grid = None
+                    if key:
+                        self.pictures[key] = grid
+                    GLib.idle_add(show, card, {"grid": grid, "back": "#15171b", "labels": t["info"]["palette"] if kind == "themes" else ()})
+        bg(work)
+
+
+class FetchSettings:
+    """The rows for the logo, its animation and the info lines on a preferences page, for the Fetch tab and the preset
+    editor. They write into the settings given to build() and call changed() after each edit."""
+    def __init__(self, page, win, changed, on_start=None):
+        self.page, self.win, self.changed, self.on_start = page, win, changed, on_start
+        self.s, self._groups = None, []
+
+    def clear(self):
+        for g in self._groups:
+            self.page.remove(g)
+        self._groups = []
+
+    def _add(self, g):
+        self._groups.append(g)
+        self.page.add(g)
+
+    def build(self, s):
+        self.clear()
+        self.s = s
+        L, I = self.s["logo"], self.s["info"]
+        def setL(k, cast=lambda v: v, rebuild=False):
+            def f(v):
+                L[k] = cast(v)
+                if rebuild:
+                    self._visibility()
+                self.changed()
+            return f
+
+        g = Adw.PreferencesGroup(title="Logo")
+        self.r_source = combo(g, "Logo", fetch.SOURCES, L["source"], setL("source", rebuild=True))
+        self.r_shape = combo(g, "Shape", fetch.SHAPE_NAMES, L["shape"], setL("shape"))
+        self.r_text = Adw.EntryRow(title="Text (\\n for a new line)", text=L["text"])
+        self.r_text.connect("changed", lambda e: setL("text")(e.get_text()))
+        g.add(self.r_text)
+        self.r_font = Adw.EntryRow(title="Font (a name like “Fira Code:bold” or a file)", text=looks.short_font(L["font"]))
+        self.r_font.connect("changed", lambda e: setL("font", looks.full_font)(e.get_text()))
+        g.add(self.r_font)
+        self.r_image = Adw.ActionRow(title="Picture", subtitle=self._image_name())
+        self.r_image.add_suffix(button("Choose…", cb=lambda: choose_file(self.win, "Choose a picture", ("image/png", "image/jpeg", "image/webp", "image/gif"), self._set_image)))
+        g.add(self.r_image)
+        self.r_style = combo(g, "Drawn with", asciiart.STYLES, L["style"], setL("style"))
+        self.r_rows = spin(g, "Height in lines", 3, 30, L["rows"], setL("rows", int))
+        self.r_grad = combo(g, "Colours", fetch.GRADIENTS, L["gradient"], setL("gradient", rebuild=True))
+        cols = (L["colors"] + ["#bb9af7"])[:2]
+        L["colors"] = cols
+        self.r_c1 = color_row(g, "First colour", cols[0], lambda v: (L["colors"].__setitem__(0, v), self.changed()))
+        self.r_c2 = color_row(g, "Second colour", cols[1], lambda v: (L["colors"].__setitem__(1, v), self.changed()))
+        self._add(g)
+
+        g = Adw.PreferencesGroup(title="Animation", description="Plays when rice-fetch runs, then the logo stays put.")
+        self.r_effect = combo(g, "Effect", fetch.EFFECTS, L["effect"], setL("effect"))
+        spin(g, "Length in seconds", 0.4, 8, L["seconds"], setL("seconds", float), step=0.2, digits=1)
+        pad = (L.get("padding") or [1, 2, 3]) + [0, 0, 0]
+        L["padding"] = pad[:3]
+        spin(g, "Space above the logo", 0, 10, pad[0], lambda v: (L["padding"].__setitem__(0, int(v)), self.changed()))
+        spin(g, "Space left of the logo", 0, 20, pad[1], lambda v: (L["padding"].__setitem__(1, int(v)), self.changed()))
+        spin(g, "Space between logo and info", 0, 20, pad[2], lambda v: (L["padding"].__setitem__(2, int(v)), self.changed()))
+        self._add(g)
+
+        if self.on_start:
+            g = Adw.PreferencesGroup(title="When a terminal opens", description="Saved right away, for kitty (zsh) and fish")
+            combo(g, "Show", fetch.START, s.get("start", "anim"), self.on_start)
+            self._add(g)
+
+        g = Adw.PreferencesGroup(title="Info lines")
+        def setI(k):
+            def f(v):
+                I[k] = v
+                self._visibility()
+                self.changed()
+            return f
+        combo(g, "Layout", fetch.LAYOUTS, I["style"], setI("style"))
+        self.r_title = Adw.EntryRow(title="Title", text=I.get("title", ""))
+        self.r_title.connect("changed", lambda e: setI("title")(e.get_text()))
+        g.add(self.r_title)
+        combo(g, "Icon colours", {"cycle": "A different colour per line", "accent": "One accent colour"}, I["color_mode"], setI("color_mode"))
+        color_row(g, "Accent", I["accent"], setI("accent"))
+        color_row(g, "Labels and frame", I["frame"], setI("frame"))
+        self._add(g)
+        self.mod_group = None
+        self._build_modules()
+        self._visibility()
+
+    def _build_modules(self):
+        if self.mod_group:
+            self.page.remove(self.mod_group)
+            self._groups.remove(self.mod_group)
+        g = Adw.PreferencesGroup(title="Lines", description="Switch lines on or off, edit the Nerd Font icon and the label, and change the order.")
+        mods = self.s["modules"]
+        for i, m in enumerate(mods):
+            r = Adw.ActionRow(title=fetch.MOD[m["id"]][3]["type"])
+            icon = Gtk.Entry(text=m["icon"], width_chars=2, max_width_chars=3, valign=Gtk.Align.CENTER, xalign=0.5)
+            icon.connect("changed", lambda e, m=m: (m.__setitem__("icon", e.get_text()), self.changed()))
+            r.add_prefix(icon)
+            lab = Gtk.Entry(text=m["label"], width_chars=10, valign=Gtk.Align.CENTER)
+            lab.connect("changed", lambda e, m=m: (m.__setitem__("label", e.get_text() or m["id"]), self.changed()))
+            r.add_suffix(lab)
+            up = button(icon="go-up-symbolic", tooltip="Move up", css=("flat",), cb=lambda i=i: self._move(i, -1))
+            up.set_sensitive(i > 0)
+            dn = button(icon="go-down-symbolic", tooltip="Move down", css=("flat",), cb=lambda i=i: self._move(i, 1))
+            dn.set_sensitive(i < len(mods) - 1)
+            r.add_suffix(up)
+            r.add_suffix(dn)
+            sw = Gtk.Switch(active=m["on"], valign=Gtk.Align.CENTER)
+            sw.connect("notify::active", lambda w, _, m=m: (m.__setitem__("on", w.get_active()), self.changed()))
+            r.add_suffix(sw)
+            g.add(r)
+        self.mod_group = g
+        self._add(g)
+
+    def _move(self, i, d):
+        mods = self.s["modules"]
+        j = i + d
+        if 0 <= j < len(mods):
+            mods[i], mods[j] = mods[j], mods[i]
+            self._build_modules()
+            self.changed()
+
+    def _visibility(self):
+        L, src = self.s["logo"], self.s["logo"]["source"]
+        self.r_shape.set_visible(src == "shape")
+        self.r_text.set_visible(src == "text")
+        self.r_font.set_visible(src == "text")
+        self.r_image.set_visible(src == "image")
+        for r in (self.r_style, self.r_rows):
+            r.set_visible(src in ("shape", "text", "image"))
+        self.r_grad.set_visible(src != "none")
+        own = L["gradient"] == "original"
+        self.r_c1.set_visible(src != "none" and not own)
+        self.r_c2.set_visible(src != "none" and not own)
+        self.r_title.set_visible(self.s["info"]["style"] in ("tree", "panel"))
+
+    def _image_name(self):
+        path = self.s["logo"]["image"]
+        if path and Path(path).parent == fetch.OWN / "logos":
+            return "Ready-made: " + GLib.markup_escape_text(Path(path).stem.replace("-", " "))
+        return GLib.markup_escape_text(path or "PNG, JPG, WebP or an animated GIF")
+
+    def _set_image(self, path):
+        self.s["logo"]["image"] = path
+        self.r_image.set_subtitle(self._image_name())
+        if path.lower().endswith(".gif") and asciiart.image_frame_count(path) > 1:
+            self.s["logo"]["effect"] = "gif"
+            self.r_effect.set_selected(list(fetch.EFFECTS).index("gif"))
+        self.changed()
+
+
 class FetchPage(Gtk.Box):
     def __init__(self, win):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
         self.win = win
-        self.s = fetch.load_settings()
+        self.s, self.stamp = None, 0     # the settings on screen, and which saved ones they came from
         self.anim, self.info, self.frame_i, self.timer, self.pending = None, [], 0, None, None
         self.built = False
 
     def fill(self):
         if self.built:
-            self.schedule()
+            if fetch.stamp() != self.stamp:   # a preset, a restore point or the command line changed the fetch
+                self.load()
+            else:
+                self.schedule()
             return
         self.built = True
         # left: live preview
@@ -353,142 +588,31 @@ class FetchPage(Gtk.Box):
         self.page = Adw.PreferencesPage(hexpand=True)
         self.page.set_size_request(460, -1)
         self.append(self.page)
-        self._build_settings()
-        self.schedule()
+        self.gallery = Gallery(lambda: self.s, self.pick, "A theme sets the logo, its animation and the info lines. To get its wallpaper and "
+                               "kitty colours too, customize a preset and choose it under Look.")
+        self.page.add(self.gallery)
+        self.settings = FetchSettings(self.page, self.win, self.schedule, self.set_start)
+        self.load()
 
     # ------------------------------------------------------------------ settings
-    def _build_settings(self):
-        for g in getattr(self, "_groups", []):
-            self.page.remove(g)
-        self._groups = []
-        L, I = self.s["logo"], self.s["info"]
-        def setL(k, cast=lambda v: v, rebuild=False):
-            def f(v):
-                L[k] = cast(v)
-                if rebuild:
-                    self._visibility()
-                self.schedule()
-            return f
-
-        g = Adw.PreferencesGroup(title="Logo")
-        self.r_source = combo(g, "Logo", fetch.SOURCES, L["source"], setL("source", rebuild=True))
-        self.r_shape = combo(g, "Shape", fetch.SHAPE_NAMES, L["shape"], setL("shape"))
-        self.r_text = Adw.EntryRow(title="Text (\\n for a new line)", text=L["text"])
-        self.r_text.connect("changed", lambda e: setL("text")(e.get_text()))
-        g.add(self.r_text)
-        self.r_font = Adw.EntryRow(title="Font (a name like “Fira Code:bold” or a file)", text=L["font"])
-        self.r_font.connect("changed", lambda e: setL("font")(e.get_text()))
-        g.add(self.r_font)
-        self.r_image = Adw.ActionRow(title="Picture", subtitle=GLib.markup_escape_text(L["image"] or "PNG, JPG, WebP or an animated GIF"))
-        self.r_image.add_suffix(button("Choose…", cb=lambda: choose_file(self.win, "Choose a picture", ("image/png", "image/jpeg", "image/webp", "image/gif"), self._set_image)))
-        g.add(self.r_image)
-        self.r_style = combo(g, "Drawn with", asciiart.STYLES, L["style"], setL("style"))
-        self.r_rows = spin(g, "Height in lines", 3, 30, L["rows"], setL("rows", int))
-        self.r_grad = combo(g, "Colours", fetch.GRADIENTS, L["gradient"], setL("gradient", rebuild=True))
-        cols = (L["colors"] + ["#bb9af7"])[:2]
-        L["colors"] = cols
-        self.r_c1 = color_row(g, "First colour", cols[0], lambda v: (L["colors"].__setitem__(0, v), self.schedule()))
-        self.r_c2 = color_row(g, "Second colour", cols[1], lambda v: (L["colors"].__setitem__(1, v), self.schedule()))
-        self._groups.append(g)
-        self.page.add(g)
-
-        g = Adw.PreferencesGroup(title="Animation", description="Plays when rice-fetch runs, then the logo stays put.")
-        self.r_effect = combo(g, "Effect", fetch.EFFECTS, L["effect"], setL("effect"))
-        spin(g, "Length in seconds", 0.4, 8, L["seconds"], setL("seconds", float), step=0.2, digits=1)
-        pad = (L.get("padding") or [1, 2, 3]) + [0, 0, 0]
-        L["padding"] = pad[:3]
-        spin(g, "Space above the logo", 0, 10, pad[0], lambda v: (L["padding"].__setitem__(0, int(v)), self.schedule()))
-        spin(g, "Space left of the logo", 0, 20, pad[1], lambda v: (L["padding"].__setitem__(1, int(v)), self.schedule()))
-        spin(g, "Space between logo and info", 0, 20, pad[2], lambda v: (L["padding"].__setitem__(2, int(v)), self.schedule()))
-        self._groups.append(g)
-        self.page.add(g)
-
-        g = Adw.PreferencesGroup(title="When a terminal opens", description="Saved right away, for kitty (zsh) and fish")
-        def set_start(v):
-            self.s["start"] = v
-            fetch.save_settings(self.s)
-            bg(lambda: fetch.install_start_hook(v, log=lambda m: None),
-               lambda _, err: self.win.toast(f"Problem: {err}" if err else f"New terminals show: {fetch.START[v].lower()}"))
-        combo(g, "Show", fetch.START, self.s.get("start", "anim"), set_start)
-        self._groups.append(g)
-        self.page.add(g)
-
-        g = Adw.PreferencesGroup(title="Info lines")
-        def setI(k):
-            def f(v):
-                I[k] = v
-                self._visibility()
-                self.schedule()
-            return f
-        combo(g, "Layout", fetch.LAYOUTS, I["style"], setI("style"))
-        self.r_title = Adw.EntryRow(title="Title", text=I.get("title", ""))
-        self.r_title.connect("changed", lambda e: setI("title")(e.get_text()))
-        g.add(self.r_title)
-        combo(g, "Icon colours", {"cycle": "A different colour per line", "accent": "One accent colour"}, I["color_mode"], setI("color_mode"))
-        color_row(g, "Accent", I["accent"], setI("accent"))
-        color_row(g, "Labels and frame", I["frame"], setI("frame"))
-        self._groups.append(g)
-        self.page.add(g)
-        self._build_modules()
-        self._visibility()
-
-    def _build_modules(self):
-        if getattr(self, "mod_group", None):
-            self.page.remove(self.mod_group)
-            self._groups.remove(self.mod_group)
-        g = Adw.PreferencesGroup(title="Lines", description="Switch lines on or off, edit the Nerd Font icon and the label, and change the order.")
-        mods = self.s["modules"]
-        for i, m in enumerate(mods):
-            r = Adw.ActionRow(title=fetch.MOD[m["id"]][3]["type"])
-            icon = Gtk.Entry(text=m["icon"], width_chars=2, max_width_chars=3, valign=Gtk.Align.CENTER, xalign=0.5)
-            icon.connect("changed", lambda e, m=m: (m.__setitem__("icon", e.get_text()), self.schedule()))
-            r.add_prefix(icon)
-            lab = Gtk.Entry(text=m["label"], width_chars=10, valign=Gtk.Align.CENTER)
-            lab.connect("changed", lambda e, m=m: (m.__setitem__("label", e.get_text() or m["id"]), self.schedule()))
-            r.add_suffix(lab)
-            up = button(icon="go-up-symbolic", tooltip="Move up", css=("flat",), cb=lambda i=i: self._move(i, -1))
-            up.set_sensitive(i > 0)
-            dn = button(icon="go-down-symbolic", tooltip="Move down", css=("flat",), cb=lambda i=i: self._move(i, 1))
-            dn.set_sensitive(i < len(mods) - 1)
-            r.add_suffix(up)
-            r.add_suffix(dn)
-            sw = Gtk.Switch(active=m["on"], valign=Gtk.Align.CENTER)
-            sw.connect("notify::active", lambda w, _, m=m: (m.__setitem__("on", w.get_active()), self.schedule()))
-            r.add_suffix(sw)
-            g.add(r)
-        self.mod_group = g
-        self._groups.append(g)
-        self.page.add(g)
-
-    def _move(self, i, d):
-        mods = self.s["modules"]
-        j = i + d
-        if 0 <= j < len(mods):
-            mods[i], mods[j] = mods[j], mods[i]
-            self._build_modules()
-            self.schedule()
-
-    def _visibility(self):
-        L, src = self.s["logo"], self.s["logo"]["source"]
-        self.r_shape.set_visible(src == "shape")
-        self.r_text.set_visible(src == "text")
-        self.r_font.set_visible(src == "text")
-        self.r_image.set_visible(src == "image")
-        for r in (self.r_style, self.r_rows):
-            r.set_visible(src in ("shape", "text", "image"))
-        self.r_grad.set_visible(src != "none")
-        own = L["gradient"] == "original"
-        self.r_c1.set_visible(src != "none" and not own)
-        self.r_c2.set_visible(src != "none" and not own)
-        self.r_title.set_visible(self.s["info"]["style"] in ("tree", "panel"))
-
-    def _set_image(self, path):
-        self.s["logo"]["image"] = path
-        self.r_image.set_subtitle(GLib.markup_escape_text(path))
-        if path.lower().endswith(".gif") and asciiart.image_frame_count(path) > 1:
-            self.s["logo"]["effect"] = "gif"
-            self.r_effect.set_selected(list(fetch.EFFECTS).index("gif"))
+    def load(self):
+        self.s, self.stamp = fetch.load_settings(), fetch.stamp()
+        self.settings.build(self.s)
         self.schedule()
+
+    def pick(self, change):
+        change(self.s)
+        self.settings.build(self.s)
+        self.schedule()
+
+    def set_start(self, v):
+        self.s["start"] = v
+        seen = fetch.stamp() == self.stamp
+        def done(_, err):
+            if seen:
+                self.stamp = fetch.stamp()
+            self.win.toast(f"Problem: {err}" if err else f"New terminals show: {fetch.START[v].lower()}")
+        bg(lambda: fetch.set_start(v, log=lambda m: None), done)
 
     # ------------------------------------------------------------------ preview
     def schedule(self):
@@ -498,6 +622,7 @@ class FetchPage(Gtk.Box):
 
     def _render(self):
         self.pending = None
+        self.gallery.refresh()
         s = copy.deepcopy(self.s)
         def work():
             ap = fetch.write_files(s, fetch.preview_dir())
@@ -539,6 +664,8 @@ class FetchPage(Gtk.Box):
     def apply(self):
         s = copy.deepcopy(self.s)
         def done(_, err):
+            if not err:
+                self.stamp = fetch.stamp()
             self.win.toast(f"Problem: {err}" if err else "fastfetch is set up. New terminals show it, or run rice-fetch", timeout=6)
             self.schedule()
         bg(lambda: fetch.apply(s, log=lambda m: None), done)
