@@ -116,7 +116,7 @@ def draw_desktop(cr, W, H, preset, screen_list=None, layout=None, dark_bg=True):
         # wallpaper
         wall = d.get("wallpaper", {})
         choice = wall.get("screens", {}).get(str(s["i"])) or wall.get("all")
-        surf = _image(core.resolve_wallpaper(choice, s))
+        surf = _image(core.resolve_wallpaper(choice, s, preset_dir=getattr(preset, "path", None)))
         if surf:
             paint_cover(cr, surf, x, y, w, h)
         else:

@@ -3,7 +3,7 @@
 A preset is a folder:  presets/<id>/preset.json  (+ layout/ with panel & widget files, cli/ with raw configs,
 preview.png).  A restore point is the same thing, stored under backups/, so restoring = applying it.
 """
-import hashlib, json, os, re, shutil, subprocess, time, uuid
+import hashlib, json, os, re, shutil, subprocess, tempfile, time, uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -79,12 +79,12 @@ for d in (PRESETS, BACKUPS, THUMBS):
 
 
 # ---------------------------------------------------------------- shell helpers
-def run(cmd, timeout=40, check=False, input=None):
+def run(cmd, timeout=40, check=False, input=None, cwd=None):
     env = None
     if cmd and str(cmd[0]).startswith("plasma-apply-") and not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input, env=env)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input, env=env, cwd=cwd)
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         if check:
             raise RuntimeError(f"{cmd[0]}: {e}")
@@ -169,9 +169,98 @@ def wallpaper_library():
             if f.suffix.lower() in IMG_EXT:
                 items.append({"id": "file:" + str(f), "name": f.stem[:28], "group": "Your pictures",
                               "std": str(f), "wide": str(f), "lock": str(f)})
+    seen = {i["std"] for i in items}
+    for it in system_wallpapers():
+        if it["std"] not in seen:
+            seen.add(it["std"])
+            items.append(it)
     return items
 
-def resolve_wallpaper(choice, screen=None, lock=False):
+def _wallpaper_package(d):
+    """A Plasma wallpaper package (metadata + contents/images/WxH.ext): its name and largest image."""
+    imgs = [f for f in (d / "contents/images").glob("*") if f.suffix.lower() in IMG_EXT]
+    if not imgs:
+        return None, None
+    def area(f):
+        m = re.match(r"(\d+)x(\d+)", f.stem)
+        return int(m[1]) * int(m[2]) if m else 0
+    name = d.name
+    try:
+        name = json.loads((d / "metadata.json").read_text())["KPlugin"]["Name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        for line in (d / "metadata.desktop").read_text(errors="ignore").splitlines() if (d / "metadata.desktop").exists() else []:
+            if line.startswith("Name="):
+                name = line[5:].strip()
+                break
+    return name, max(imgs, key=area)
+
+_SYS_WALLS = [0.0, []]
+
+def system_wallpapers():
+    if time.time() - _SYS_WALLS[0] > 20:
+        _SYS_WALLS[:] = [time.time(), _scan_system_wallpapers()]
+    return _SYS_WALLS[1]
+
+def _scan_system_wallpapers():
+    """What System Settings → Wallpaper lists: Plasma's wallpaper folders (packages and plain pictures,
+    searched recursively) and the pictures or folders added there with "Add…"."""
+    roots = [HOME / ".local/share/wallpapers"]
+    for d in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"):
+        if d and Path(d, "wallpapers") not in roots:
+            roots.append(Path(d, "wallpapers"))
+    extra = kread("plasmarc", ["Wallpapers"], "usersWallpapers", "")
+    roots += [Path(p.removeprefix("file://")) for p in extra.split(",") if p.strip()]
+    items, done = [], set()
+
+    def add(path, name, group):
+        if str(path) in done:
+            return
+        done.add(str(path))
+        items.append({"id": "file:" + str(path), "name": name[:28], "group": group,
+                      "std": str(path), "wide": str(path), "lock": str(path)})
+
+    for root in roots:
+        try:
+            if root.is_file():
+                if root.suffix.lower() in IMG_EXT:
+                    add(root, root.stem, "Added in System Settings")
+                continue
+            if not root.is_dir():
+                continue
+            for d in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+                if d.is_dir() and (d / "contents/images").is_dir():
+                    name, img = _wallpaper_package(d)
+                    if img:
+                        add(img, name, "System wallpapers")
+                elif d.is_dir():
+                    for f in sorted(d.rglob("*"), key=lambda p: str(p).lower()):
+                        if f.suffix.lower() in IMG_EXT and "contents" not in f.relative_to(d).parts[:-1]:
+                            add(f, f.stem.replace("_", " "), d.name.replace("-", " ").replace("_", " ").title())
+                elif d.suffix.lower() in IMG_EXT:
+                    add(d, d.stem.replace("_", " "), "System wallpapers")
+        except OSError:
+            continue
+    return items
+
+def locate(path, preset_dir=None):
+    """A file a preset points at, found again on another computer or after a reinstall: the same path,
+    the same file in Rice Studio's own data, the same place in this home folder, or the preset's copy."""
+    if not path:
+        return None
+    p = Path(path)
+    if p.exists():
+        return p
+    s, tries = str(p), []
+    if "/rice-studio/" in s:
+        tries.append(DATA / s.split("/rice-studio/", 1)[1])
+    m = re.match(r"^(?:/var)?/home/[^/]+/(.+)$", s)
+    if m:
+        tries.append(HOME / m[1])
+    if preset_dir:
+        tries.append(Path(preset_dir) / "assets/walls" / p.name)
+    return next((t for t in tries if t.exists()), None)
+
+def resolve_wallpaper(choice, screen=None, lock=False, preset_dir=None):
     """choice = library id or 'file:/path'. Picks the ultrawide variant for wide screens."""
     if not choice:
         return None
@@ -180,8 +269,10 @@ def resolve_wallpaper(choice, screen=None, lock=False):
             anim = json.loads(choice[5:]).get("Anim")
         except ValueError:
             return None
-        t = Path(anim).parent / "thumb.png" if anim else None
-        return str(t) if t and t.exists() else None
+        t = locate(Path(anim).parent / "thumb.png", None) if anim else None
+        if not t and anim and preset_dir:
+            t = locate(Path(preset_dir) / "assets/live" / Path(anim).parent.name / "thumb.png")
+        return str(t) if t else None
     lib = {i["id"]: i for i in wallpaper_library()}
     if choice in lib:
         it = lib[choice]
@@ -189,7 +280,8 @@ def resolve_wallpaper(choice, screen=None, lock=False):
             return it["lock"]
         return it["wide"] if screen and screen["w"] / screen["h"] > 2 else it["std"]
     if choice.startswith("file:"):
-        return choice[5:]
+        f = locate(choice[5:], preset_dir)
+        return str(f) if f else choice[5:]
     return choice if os.path.isabs(choice) else None
 
 def thumbnail(path, width=480):
@@ -689,6 +781,11 @@ def capture_current(name, dest_root=PRESETS, description=""):
     p.save()
     capture_layout(dest)
     capture_cli(dest)
+    if dest_root != BACKUPS:   # restore points stay on this computer, named presets may move
+        try:
+            bundle_assets(p)
+        except OSError:
+            pass
     return p
 
 def make_restore_point(reason):
@@ -888,18 +985,22 @@ def apply_layout(preset, log):
         log("Window manager settings restored")
     log("Panels, widgets and desktop icons restored")
 
-def apply_wallpapers(d, log):
+def apply_wallpapers(d, log, preset_dir=None):
     scr = screens()
     w = d.get("wallpaper", {})
     mapping, live_map = {}, {}
     for s in scr:
         choice = w.get("screens", {}).get(str(s["i"])) or w.get("all")
         if choice and choice.startswith("live:"):
-            live_map[s["i"]] = json.loads(choice[5:])
+            cfg = _live_media(json.loads(choice[5:]), preset_dir, log)
+            if cfg:
+                live_map[s["i"]] = cfg
             continue
-        path = resolve_wallpaper(choice, s)
+        path = resolve_wallpaper(choice, s, preset_dir=preset_dir)
         if path and Path(path).exists():
             mapping[s["i"]] = path
+        elif choice:
+            log(f"Wallpaper for screen {s['i'] + 1} not found on this computer: {Path(choice.removeprefix('file:')).name}")
     if mapping:
         js = ("const m=" + json.dumps({str(k): "file://" + v for k, v in mapping.items()}) + ";"
               "for (const d of desktops()) { const p = m[String(d.screen)]; if (!p) continue;"
@@ -913,12 +1014,163 @@ def apply_wallpapers(d, log):
             full = live.config_for("scene", "eye")
             full.update(cfg)
             live.set_wallpaper(full, screen=i, log=log, restore_point=False)
-    lock = resolve_wallpaper(d.get("lockscreen"), lock=True)
+    lock = resolve_wallpaper(d.get("lockscreen"), lock=True, preset_dir=preset_dir)
     if lock and Path(lock).exists():
         grp = ["Greeter", "Wallpaper", "org.kde.image", "General"]
         kwrite("kscreenlockerrc", grp, "Image", "file://" + lock)
         kwrite("kscreenlockerrc", grp, "PreviewImage", "file://" + lock)
         log("Lock screen image set")
+
+# ---------------------------------------------------------------- presets that move between computers
+USER_SHARE = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
+SYS_SHARE = [Path(p) for p in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if p]
+THEME_PATHS = {"colorscheme": "color-schemes/{}.colors", "plasma_style": "plasma/desktoptheme/{}", "icons": "icons/{}",
+               "cursor": "icons/{}", "aurorae": "aurorae/themes/{}", "global_theme": "plasma/look-and-feel/{}",
+               "plasmoid": "plasma/plasmoids/{}"}
+THEME_LABEL = {"colorscheme": "colour scheme", "plasma_style": "Plasma style", "icons": "icons", "cursor": "cursor",
+               "aurorae": "window borders", "global_theme": "global theme", "plasmoid": "widget"}
+# Themes Rice Studio can download when a preset needs them: (name pattern, kinds, repository). Their
+# install.sh puts everything under ~/.local/share when it does not run as root.
+THEME_SOURCES = [
+    (r"^WhiteSur", {"icons"}, "https://github.com/vinceliuice/WhiteSur-icon-theme"),
+    (r"^WhiteSur", {"cursor"}, "https://github.com/vinceliuice/WhiteSur-cursors"),
+    (r"^(WhiteSur|com\.github\.vinceliuice\.WhiteSur)", {"colorscheme", "plasma_style", "aurorae", "global_theme"},
+     "https://github.com/vinceliuice/WhiteSur-kde"),
+]
+
+def _theme_candidates(kind, name):
+    rel = THEME_PATHS[kind].format(name)
+    out = [USER_SHARE / rel] + [b / rel for b in SYS_SHARE]
+    if kind in ("icons", "cursor"):
+        out.append(HOME / ".icons" / name)
+    if kind == "plasmoid":   # Plasma's own widgets are compiled plugins
+        out += [Path(d, "qt6/plugins/plasma/applets", name + ".so") for d in
+                ("/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu")]
+    return out
+
+def theme_installed(kind, name):
+    return any(c.exists() for c in _theme_candidates(kind, name))
+
+def preset_needs(preset, layout=True):
+    """(kind, name) of every theme and widget the preset uses."""
+    d = preset.data.get("desktop", {})
+    needs = [(k, d[k]) for k in ("colorscheme", "plasma_style", "icons", "cursor", "global_theme") if d.get(k)]
+    dec = d.get("decoration")
+    if dec and len(dec) > 1 and str(dec[1]).startswith("__aurorae__svg__"):
+        needs.append(("aurorae", dec[1][len("__aurorae__svg__"):]))
+    a = preset.path / "layout" / APPLETSRC.name
+    if layout and a.exists():
+        plugins = sorted(set(re.findall(r"^plugin=(.+)$", a.read_text(errors="ignore"), re.M)))
+        needs += [("plasmoid", p.strip()) for p in plugins if p.strip()]
+    return needs
+
+def bundle_assets(preset):
+    """Copy what only this computer has into the preset (assets/): themes and widgets installed in the home
+    folder, own wallpaper pictures and converted live wallpapers. Applying it elsewhere puts them back."""
+    out = preset.path / "assets"
+    for kind, name in preset_needs(preset):
+        if any(kind in kinds and re.match(pat, name) for pat, kinds, _ in THEME_SOURCES):
+            continue   # downloadable when needed, no need to carry a copy
+        rel = THEME_PATHS[kind].format(name)
+        own = [USER_SHARE / rel] + ([HOME / ".icons" / name] if kind in ("icons", "cursor") else [])
+        src = next((c for c in own if c.exists()), None)
+        if not src:
+            continue
+        dst = out / "share" / rel
+        if dst.exists():
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dst, symlinks=True)
+        else:
+            shutil.copy2(src, dst)
+    d = preset.data["desktop"]
+    choices = [d.get("lockscreen")] + [d["wallpaper"].get("all")] + list(d["wallpaper"].get("screens", {}).values())
+    for c in filter(None, choices):
+        if c.startswith("live:"):
+            try:
+                anim = json.loads(c[5:]).get("Anim")
+            except ValueError:
+                continue
+            media = Path(anim).parent if anim else None
+            if media and media.is_dir() and not (out / "live" / media.name).exists():
+                shutil.copytree(media, out / "live" / media.name)
+        elif c.startswith("file:"):
+            f = Path(c[5:])
+            shared = any(str(f).startswith(str(b) + "/") for b in [WALLS] + SYS_SHARE)
+            if f.is_file() and not shared and not (out / "walls" / f.name).exists():
+                (out / "walls").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, out / "walls" / f.name)
+
+def _live_media(cfg, preset_dir, log):
+    """Live wallpaper settings with the converted animation found again (or copied back from the preset)."""
+    anim = cfg.get("Anim")
+    if not anim:
+        return cfg
+    found = locate(anim)
+    if not found and preset_dir:
+        src = Path(preset_dir) / "assets/live" / Path(anim).parent.name
+        if src.is_dir():
+            dst = DATA / "ascii/media" / src.name
+            if not dst.exists():
+                shutil.copytree(src, dst)
+            found = dst / Path(anim).name
+    if found and found.exists():
+        return dict(cfg, Anim=str(found))
+    log(f"Live wallpaper {Path(anim).parent.name} is not on this computer, skipped")
+    return None
+
+def _fetch_theme(repo, log):
+    log(f"Downloading {repo.rsplit('/', 1)[1]}…")
+    with tempfile.TemporaryDirectory(prefix="rice-theme-") as tmp:
+        r = run(["git", "clone", "--quiet", "--depth", "1", repo, tmp + "/src"], timeout=300)
+        if r.returncode != 0:
+            raise RuntimeError(f"could not download {repo}: {(r.stderr or '').strip()[:120]}")
+        r = run(["bash", "install.sh"], timeout=600, cwd=tmp + "/src")
+        if r.returncode != 0:
+            raise RuntimeError(f"{repo.rsplit('/', 1)[1]} install failed: {(r.stderr or r.stdout).strip()[-160:]}")
+
+def missing_assets(preset, layout=True):
+    return [(k, n) for k, n in preset_needs(preset, layout) if not theme_installed(k, n)]
+
+def ensure_assets(preset, log, layout=True):
+    """Install the themes and widgets the preset uses but this computer lacks: from the preset's own copy,
+    else from a known download. Returns what is still missing."""
+    missing = missing_assets(preset, layout)
+    if not missing:
+        return []
+    bundle = preset.path / "assets/share"
+    for kind, name in list(missing):
+        src = bundle / THEME_PATHS[kind].format(name)
+        if src.exists():
+            dst = USER_SHARE / THEME_PATHS[kind].format(name)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir():
+                shutil.copytree(src, dst, symlinks=True)
+            else:
+                shutil.copy2(src, dst)
+            log(f"Installed {THEME_LABEL[kind]} {name} from the preset")
+    missing = missing_assets(preset, layout)
+    tried = set()
+    for kind, name in missing:
+        for pat, kinds, repo in THEME_SOURCES:
+            if kind in kinds and re.match(pat, name) and repo not in tried:
+                tried.add(repo)
+                try:
+                    _fetch_theme(repo, log)
+                except Exception as e:
+                    log(f"Problem installing {name}: {e}")
+    missing = missing_assets(preset, layout)
+    for kind, name in missing:
+        if kind == "plasmoid" and name.startswith("org.kde."):
+            log(f"Not installed: widget {name}, part of a KDE package this system doesn't have; it is left out of the panel")
+            continue
+        where = ("Add Widgets → Get New Widgets on the panel" if kind == "plasmoid"
+                 else "System Settings → Colours & Themes → Get New")
+        log(f"Not installed: {THEME_LABEL[kind]} {name} (get it in {where})")
+    if not missing:
+        log("Everything this preset uses is installed")
+    return missing
 
 def apply_global_theme(d, parts, log):
     gt = d.get("global_theme")
@@ -1208,6 +1460,11 @@ def apply(preset, parts=None, log=print, restore_point=True):
         make_restore_point(f"Before applying {preset.name}")
     errors = []
     d = preset.data["desktop"]
+    if parts & {"theme", "layout"}:
+        try:
+            ensure_assets(preset, log, layout="layout" in parts)
+        except Exception as e:
+            log(f"Could not install everything this preset uses: {e}")
     if d.get("global_theme") and parts & {"theme", "layout"}:
         try:   # first: it can reset panels and wallpapers, the preset's own settings follow
             if apply_global_theme(d, parts, log):
@@ -1216,7 +1473,7 @@ def apply(preset, parts=None, log=print, restore_point=True):
             errors.append(f"Global theme: {e}")
             log(f"Problem with the global theme: {e}")
     steps = [("layout", lambda: apply_layout(preset, log)),  # first: it replaces wallpaper config too
-             ("wallpaper", lambda: apply_wallpapers(preset.data["desktop"], log)),
+             ("wallpaper", lambda: apply_wallpapers(preset.data["desktop"], log, preset.path)),
              ("theme", lambda: apply_theme(preset.data["desktop"], log)),
              ("terminal", lambda: apply_terminal(preset, log)),
              ("shell", lambda: apply_shell(preset, log))]
