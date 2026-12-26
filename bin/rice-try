@@ -12,5 +12,7 @@ sed "s|^shell .*|shell                       $ZSH --login|" "$SRC/kitty/kitty.co
 cp "$SRC/kitty/themes/$theme.conf" "$T/current-theme.conf"
 cp "$SRC/zsh/.zshrc" "$T/.zshrc"
 sed "s/^palette = .*/palette = \"${theme#neutral-}\"/" "$SRC/starship/starship.toml" > "$T/starship.toml"
-ZDOTDIR="$T" STARSHIP_CONFIG="$T/starship.toml" RICE_HISTFILE="$T/.zsh_history" PATH="$SRC/bin:$PATH" \
+# atuin and zoxide keep their own databases: give the trial window empty ones
+ZDOTDIR="$T" STARSHIP_CONFIG="$T/starship.toml" RICE_HISTFILE="$T/.zsh_history" _ZO_DATA_DIR="$T/zoxide" \
+  ATUIN_DB_PATH="$T/atuin.db" ATUIN_RECORD_STORE_PATH="$T/atuin-records.db" PATH="$SRC/bin:$PATH" \
   kitty --config "$T/kitty.conf" --class rice-try --title "rice-try: $theme"

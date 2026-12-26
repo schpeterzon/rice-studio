@@ -130,7 +130,7 @@ class LivePage(Adw.PreferencesPage):
                           "Not installed yet. It is installed the first time you use a live wallpaper")
         r.add_suffix(button("Update" if installed else "Install", cb=lambda: self._run(live.install_plugin, "Plugin installed. A wallpaper already showing loads the update after Plasma restarts (or log out and back in)")))
         g.add(r)
-        r = Adw.ActionRow(title="Back to a picture wallpaper", subtitle="The wallpaper of the preset in use")
+        r = Adw.ActionRow(title="Back to a picture wallpaper", subtitle="The one that was there before the live wallpaper")
         r.add_suffix(button("Switch back", cb=lambda: self._run(live.back_to_picture, "Picture wallpaper is back")))
         g.add(r)
         self._add(g)

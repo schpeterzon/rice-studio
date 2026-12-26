@@ -117,6 +117,23 @@ def install_start_hook(mode=None, log=print):
             fish.write_text(new)
     log(f"New terminals show: {START[mode].lower()}")
 
+def has_start_hook():
+    return any(f.exists() and BEGIN in f.read_text(errors="replace") for f in (core.HOME / ".zshrc", core.CFG / "fish/config.fish"))
+
+def remove_start_hook(log=print):
+    """Take the managed block, and the blank line above it, out again and leave the rest as it was."""
+    pat = re.compile(r"((?<=\n)\n)?" + re.escape(BEGIN) + r".*?" + re.escape(END) + r"\n?", re.S)
+    for f in (core.HOME / ".zshrc", core.CFG / "fish/config.fish"):
+        old = f.read_text(errors="replace") if f.exists() else ""
+        new = pat.sub("", old)
+        if new == old:
+            continue
+        if new.strip():
+            f.write_text(new)
+        else:
+            f.unlink()   # nothing else in it: it was made for the block
+        log(f"{f.name}: no longer shows the fetch on terminal start")
+
 def merged(saved):
     """Saved settings on top of the defaults (older files lack newer keys and info lines)."""
     s, saved = default_settings(), copy.deepcopy(saved)

@@ -122,7 +122,8 @@ def set_wallpaper(cfg, screen=None, log=print, restore_point=True):
         core.make_restore_point("Before a live ASCII wallpaper")
     js = ("const c=" + json.dumps(cfg) + ";const only=" + json.dumps(screen) + ";"
           "for (const d of desktops()) { if (only !== null && d.screen !== only) continue;"
-          f" d.wallpaperPlugin='{PLUGIN_ID}'; d.currentConfigGroup=['Wallpaper','{PLUGIN_ID}','General'];"
+          f" const was=d.wallpaperPlugin; d.wallpaperPlugin='{PLUGIN_ID}'; d.currentConfigGroup=['Wallpaper','{PLUGIN_ID}','General'];"
+          f" if (was !== '{PLUGIN_ID}') d.writeConfig('Before', was);"   # for back_to_picture
           " for (const k in c) d.writeConfig(k, c[k]); }")
     core.plasma_js(js)
     what = cfg.get("Scene") if cfg["Mode"] == "scene" else Path(cfg.get("Anim") or cfg.get("Video") or "").parent.name or cfg.get("Video")
@@ -140,12 +141,13 @@ def current():
         return {}
 
 def back_to_picture(log=print):
-    """Re-apply the wallpaper part of the preset in use (or the latest restore point)."""
-    p = core.preset_by_builtin_or_id(core.current_preset_id() or "") if core.current_preset_id() else None
-    p = p or next(iter(core.list_backups()), None)
-    if not p:
-        raise RuntimeError("No preset or restore point to take the wallpaper from")
-    core.apply(p, ["wallpaper"], log, restore_point=False)
+    """Switch live wallpapers off. Plasma keeps the settings of every wallpaper type, so going back to the
+    type that was there before brings back the same picture, slideshow or colour."""
+    js = (f"var n=0;for(const d of desktops()){{if(d.wallpaperPlugin!='{PLUGIN_ID}')continue;"
+          f"d.currentConfigGroup=['Wallpaper','{PLUGIN_ID}','General'];"
+          "d.wallpaperPlugin=String(d.readConfig('Before')||'org.kde.image');n++;}print(n);")
+    n = int(core.plasma_js(js).strip() or 0)
+    log(f"Live wallpaper switched off on {n} screen(s)" if n else "No live wallpaper is on")
 
 
 # ------------------------------------------------------------ converted media

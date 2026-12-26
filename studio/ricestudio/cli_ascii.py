@@ -8,7 +8,7 @@ Live ASCII wallpapers
   rice-studio live NAME [--screen N]        use a scene (eye, lake, aurora…), a conversion, or a video file
          [--size 16] [--fps 30] [--auto SECONDS] [--audio] [--color source|green|amber|ice|mono|sunset]
   rice-studio live preview NAME             open a scene or conversion in the browser
-  rice-studio live off                      back to the picture wallpaper of the preset in use
+  rice-studio live off                      back to the wallpaper that was there before
   rice-studio live install                  (re)install the Plasma wallpaper plugin
 
 Converter

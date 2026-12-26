@@ -511,7 +511,8 @@ def current_wallpapers():
     """{screen_index: image path} for the current activity."""
     out = {}
     try:
-        txt = plasma_js('var o={};for(const d of desktops()){d.currentConfigGroup=["Wallpaper","org.kde.image","General"];'
+        txt = plasma_js('var o={};for(const d of desktops()){if(d.wallpaperPlugin!="org.kde.image")continue;'
+                        'd.currentConfigGroup=["Wallpaper","org.kde.image","General"];'
                         'var im=d.readConfig("Image");if(im&&!(d.screen in o))o[d.screen]=String(im);}print(JSON.stringify(o));')
         for k, v in json.loads(txt.strip()).items():
             out[int(k)] = v.replace("file://", "")
@@ -784,6 +785,7 @@ def capture_current(name, dest_root=PRESETS, description=""):
     capture_cli(dest)
     from . import fetch
     data["fetch"] = fetch.capture(dest, exact=dest_root == BACKUPS)
+    data["start_hook"] = fetch.has_start_hook()
     p.save()
     if dest_root != BACKUPS:   # restore points stay on this computer, named presets may move
         try:
@@ -794,6 +796,8 @@ def capture_current(name, dest_root=PRESETS, description=""):
 
 def make_restore_point(reason):
     p = capture_current("Restore point", BACKUPS, reason)
+    p.data["in_use"] = current_preset_id()
+    p.save()
     bs = list_backups()
     for old in bs[MAX_BACKUPS:]:
         if not old.data.get("keep"):
@@ -967,6 +971,12 @@ def apply_layout(preset, log):
         return
     log("Restarting the Plasma shell to load the panels and widgets…")
     run(["systemctl", "--user", "stop", "plasma-plasmashell.service"], timeout=30)
+    running = lambda: run(["pgrep", "-r", "R,S,D", "-u", str(os.getuid()), "-x", "plasmashell"]).returncode == 0
+    if running():                    # started by hand, so systemd does not stop it
+        run(["kquitapp6", "plasmashell"], timeout=15)
+        t0 = time.time()
+        while running() and time.time() - t0 < 8:
+            time.sleep(0.2)
     try:
         time.sleep(0.8)
         shutil.copy2(lay / APPLETSRC.name, APPLETSRC)
@@ -989,12 +999,12 @@ def apply_layout(preset, log):
         log("Window manager settings restored")
     log("Panels, widgets and desktop icons restored")
 
-def apply_wallpapers(d, log, preset_dir=None):
+def apply_wallpapers(d, log, preset_dir=None, undo=False):
     scr = screens()
     w = d.get("wallpaper", {})
     mapping, live_map = {}, {}
     for s in scr:
-        choice = w.get("screens", {}).get(str(s["i"])) or w.get("all")
+        choice = w.get("screens", {}).get(str(s["i"])) or (None if undo and w.get("screens") else w.get("all"))
         if choice and choice.startswith("live:"):
             cfg = _live_media(json.loads(choice[5:]), preset_dir, log)
             if cfg:
@@ -1009,7 +1019,7 @@ def apply_wallpapers(d, log, preset_dir=None):
         js = ("const m=" + json.dumps({str(k): "file://" + v for k, v in mapping.items()}) + ";"
               "for (const d of desktops()) { const p = m[String(d.screen)]; if (!p) continue;"
               " d.wallpaperPlugin='org.kde.image'; d.currentConfigGroup=['Wallpaper','org.kde.image','General'];"
-              " d.writeConfig('Image', p); d.writeConfig('FillMode', 2); }")
+              " d.writeConfig('Image', p);" + ("" if undo else " d.writeConfig('FillMode', 2);") + " }")
         plasma_js(js)
         log(f"Wallpaper set on {len(mapping)} screen(s)")
     if live_map:
@@ -1019,11 +1029,15 @@ def apply_wallpapers(d, log, preset_dir=None):
             full.update(cfg)
             live.set_wallpaper(full, screen=i, log=log, restore_point=False)
     lock = resolve_wallpaper(d.get("lockscreen"), lock=True, preset_dir=preset_dir)
+    grp = ["Greeter", "Wallpaper", "org.kde.image", "General"]
     if lock and Path(lock).exists():
-        grp = ["Greeter", "Wallpaper", "org.kde.image", "General"]
         kwrite("kscreenlockerrc", grp, "Image", "file://" + lock)
         kwrite("kscreenlockerrc", grp, "PreviewImage", "file://" + lock)
         log("Lock screen image set")
+    elif undo and not d.get("lockscreen") and current_lockscreen():   # it had never been changed back then
+        kwrite("kscreenlockerrc", grp, "Image", None)
+        kwrite("kscreenlockerrc", grp, "PreviewImage", None)
+        log("Lock screen image back to Plasma's own")
 
 # ---------------------------------------------------------------- presets that move between computers
 USER_SHARE = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
@@ -1263,7 +1277,7 @@ def corners_installed():
     return any(Path(d, "kwin/effects/plugins", CORNERS_ID + ".so").exists() for d in dirs)
 
 def corners_state():
-    on = kread("kwinrc", ["Plugins"], CORNERS_ID + "Enabled", "false") == "true"
+    on = kread("kwinrc", ["Plugins"], CORNERS_ID + "Enabled", "true") == "true"   # KWin runs it unless told not to
     try:
         radius = int(float(kread("kwinrc", ["Round-Corners"], "Size", "10")))
     except ValueError:
@@ -1304,9 +1318,10 @@ def apply_corners(t, log):
             log("Rounded corners need the KWin Rounded Corners effect (not installed); see the Terminal tab")
         return
     kwrite("kwinrc", ["Plugins"], CORNERS_ID + "Enabled", "true" if want else "false")
+    G = ["Round-Corners"]
     if want:
-        G = ["Round-Corners"]
         kwrite("kwinrc", G, "Size", radius)
+    if want and t.get("mode") != "raw":   # a saved desktop has its own outline, which came back with kwinrc
         kwrite("kwinrc", G, "InactiveCornerRadius", radius)
         width = int(t.get("border", 0) or 0)
         col = t.get("border_color") or t["colors"].get("accent", t["colors"]["color4"])
@@ -1424,6 +1439,10 @@ def apply_terminal(preset, log):
                         tgt.unlink()
                     shutil.copy2(f, tgt)
             log("Your saved kitty config restored")
+        conf = kdir / "kitty.conf"
+        if not (src / "kitty.conf").exists() and conf.exists() and "Rice Studio" in conf.read_text(errors="ignore")[:200]:
+            conf.unlink()   # there was none back then: remove the one we generated
+            log("kitty: back to its own defaults")
     else:
         conf = kdir / "kitty.conf"
         if conf.is_symlink():
@@ -1437,15 +1456,19 @@ def apply_terminal(preset, log):
     apply_blur_strength(t, log)
     _reload_kitty()
 
-def _fetch_hook(log):
-    """A preset's shell files must not undo the Fetch tab's choice of what new terminals show."""
+def _fetch_hook(preset, log, undo=False):
+    """A preset's shell files must not undo the Fetch tab's choice of what new terminals show. Undo goes
+    further: if they showed nothing of ours back then, nothing of ours stays in the shell files."""
     try:
         from . import fetch
-        fetch.install_start_hook(log=log)
+        if undo and not preset.data.get("start_hook", True):   # older restore points don't say
+            fetch.remove_start_hook(log)
+        else:
+            fetch.install_start_hook(log=log)
     except Exception as e:
         log(f"Could not set what new terminals show: {e}")
 
-def apply_shell(preset, log):
+def apply_shell(preset, log, undo=False):
     sh = preset.data["shell"]
     if sh.get("mode") == "raw":
         cli = preset.path / "cli"
@@ -1456,7 +1479,7 @@ def apply_shell(preset, log):
             elif tgt.exists() and "Rice Studio" in tgt.read_text(errors="ignore")[:400]:
                 tgt.unlink()  # this preset had no such file - remove the one we generated
         log("Your saved shell files restored")
-        _fetch_hook(log)
+        _fetch_hook(preset, log, undo)
         return
     (CFG / "starship.toml").write_text(starship_toml(sh, preset.data["terminal"]["colors"]))
     if sh.get("zsh"):
@@ -1467,12 +1490,14 @@ def apply_shell(preset, log):
         z.write_text("# Managed by Rice Studio\n" + src)
         if not find_zsh():
             log("Note: zsh is not installed yet: " + install_hint("zsh"))
-    _fetch_hook(log)
+    _fetch_hook(preset, log)
     log(f"Prompt: {sh.get('prompt', 'informative')}")
 
-def _apply_fetch(preset, log):
+def _apply_fetch(preset, log, undo=False):
     from . import fetch
     fetch.use_saved(preset.data["fetch"], preset.path, log)
+    if undo and not preset.data.get("start_hook", True):
+        fetch.remove_start_hook(log)
 
 def missing_parts(preset):
     """Parts this preset has nothing saved for: applying it leaves them as they are."""
@@ -1501,12 +1526,13 @@ def apply(preset, parts=None, log=print, restore_point=True):
         except Exception as e:
             errors.append(f"Global theme: {e}")
             log(f"Problem with the global theme: {e}")
+    undo = preset.is_backup or preset.data.get("builtin") == "original"
     steps = [("layout", lambda: apply_layout(preset, log)),  # first: it replaces wallpaper config too
-             ("wallpaper", lambda: apply_wallpapers(preset.data["desktop"], log, preset.path)),
+             ("wallpaper", lambda: apply_wallpapers(preset.data["desktop"], log, preset.path, undo)),
              ("theme", lambda: apply_theme(preset.data["desktop"], log)),
              ("terminal", lambda: apply_terminal(preset, log)),
-             ("shell", lambda: apply_shell(preset, log)),
-             ("fetch", lambda: _apply_fetch(preset, log))]
+             ("shell", lambda: apply_shell(preset, log, undo)),
+             ("fetch", lambda: _apply_fetch(preset, log, undo))]
     for part, fn in steps:
         if part in parts:
             try:
@@ -1516,6 +1542,8 @@ def apply(preset, parts=None, log=print, restore_point=True):
                 log(f"Problem with {PARTS[part][0].lower()}: {e}")
     if not preset.is_backup:
         (STATE / "current").write_text(preset.id)
+    elif "in_use" in preset.data:
+        (STATE / "current").write_text(preset.data["in_use"] or "")
     log("Done" if not errors else f"Done with {len(errors)} problem(s)")
     return errors
 

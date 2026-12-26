@@ -44,21 +44,54 @@ WallpaperItem {
 
     // ---- pointer -------------------------------------------------------------------------------
     // Plasma's desktop layer (icons, selection, menus) sits above the wallpaper and takes the mouse,
-    // so the web page never sees it. Hover is delivered to every ancestor of the hovered item, so a
-    // HoverHandler on the window's root item sees the pointer without taking it from the desktop.
+    // so the web page never sees it. Hover travels from the item under the pointer towards the
+    // window's root and stops at the first item that accepts it. With desktop icons that is the icon
+    // view's own MouseArea; without them it gets as far as the root. A HoverHandler on each of the
+    // two sees every move and takes nothing from the desktop. (One on an item of our own on top would
+    // work as well, but then the icons no longer light up.)
     // Clicks are watched by a passive PointHandler on a transparent item on top; the desktop still
     // gets them too. Positions are sent to the page at most once per frame.
     property point pointerPos: Qt.point(0, 0)
     readonly property bool reactive: root.mode !== "video"
+    readonly property bool pointerInside: windowHover.hovered || iconHover.hovered
+    property Item iconArea: null        // becomes null again when Plasma rebuilds the icon view
 
+    onPointerInsideChanged: web.runJavaScript("window.riceHover && riceHover(" + pointerInside + ")")
+
+    function pointerMoved(item, pos) {
+        root.pointerPos = root.mapFromItem(item, pos.x, pos.y);
+        if (!pointerSend.running) pointerSend.start();
+    }
+    function findIconArea(item) {
+        for (var i = 0; i < item.children.length; i++) {
+            var child = item.children[i];
+            if (child.hoverEnabled === true && child.containsMouse !== undefined
+                    && child.width > root.width / 2 && child.height > root.height / 2)
+                return child;
+            var found = findIconArea(child);
+            if (found) return found;
+        }
+        return null;
+    }
+    Timer {
+        // The icon view loads after the wallpaper, and changing the desktop layout replaces it.
+        interval: 2000
+        repeat: true
+        triggeredOnStart: true
+        running: root.reactive && root.iconArea === null && root.Window.contentItem !== null
+        onTriggered: root.iconArea = root.findIconArea(root.Window.contentItem)
+    }
     HoverHandler {
+        id: windowHover
         parent: root.Window.contentItem || root
         enabled: root.reactive
-        onPointChanged: {
-            root.pointerPos = root.mapFromItem(parent, point.position.x, point.position.y);
-            if (!pointerSend.running) pointerSend.start();
-        }
-        onHoveredChanged: web.runJavaScript("window.riceHover && riceHover(" + hovered + ")")
+        onPointChanged: root.pointerMoved(parent, point.position)
+    }
+    HoverHandler {
+        id: iconHover
+        parent: root.iconArea || root
+        enabled: root.reactive && root.iconArea !== null
+        onPointChanged: root.pointerMoved(parent, point.position)
     }
     Item {
         id: clickWatch
