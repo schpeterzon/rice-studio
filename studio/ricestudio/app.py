@@ -939,9 +939,8 @@ class Editor(Adw.NavigationPage):
 
     # ------------------------------------------------------------------ save / leave
     def save(self, apply=False):
-        self.orig.data = self.work.data
+        self.orig.data = copy.deepcopy(self.work.data)      # the open tabs go on changing work.data
         self.orig.save()
-        self.work.data = copy.deepcopy(self.orig.data)
         self.dirty = False
         self.title.set_subtitle("Saved")
         self.win.render_preview(self.orig)
