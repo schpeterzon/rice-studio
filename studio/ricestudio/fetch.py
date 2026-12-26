@@ -5,7 +5,7 @@ Applying writes ~/.config/fastfetch/config.jsonc (your previous config is backed
 ANSI text next to it, and the animation frames for `rice-fetch`, which shows the info with the
 logo animating in place. Plain `fastfetch` keeps working and shows the still logo.
 """
-import copy, json, re, shutil, subprocess, tempfile, time
+import copy, json, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 
 from . import asciiart as aa
@@ -67,6 +67,53 @@ def default_settings():
         "modules": [{"id": m[0], "label": m[1], "icon": m[2], "on": m[0] in DEFAULT_ON} for m in MODULES],
     }
 
+START = {"anim": "Animated logo (rice-fetch)", "still": "Still logo (fastfetch)", "off": "Nothing"}
+BEGIN, END = "# >>> Rice Studio: fetch on terminal start", "# <<< Rice Studio: fetch on terminal start <<<"
+# what older ~/.zshrc files (and other setups) ran on start; replaced by the managed block
+LEGACY_ZSH = [re.compile(r"^\[\[ -o login && \$SHLVL -le 2 \]\] && fastfetch.*\n?", re.M),
+              re.compile(r"^# system info on login shells.*\n(?:.*\n){0,4}?fi\n?", re.M)]
+
+def start_mode():
+    try:
+        return json.loads(SETTINGS.read_text()).get("start", "anim")
+    except (OSError, ValueError):
+        return "anim"
+
+def _block(text, body, comment="#"):
+    """text with the managed block replaced (or appended) and older start-up fetch lines removed."""
+    blk = f"{BEGIN} (Rice Studio → Fetch → When a terminal opens) >>>\n{body}{END}\n"
+    pat = re.compile(re.escape(BEGIN) + r".*?" + re.escape(END) + r"\n?", re.S)
+    if pat.search(text):
+        return pat.sub(lambda _: blk, text, count=1)
+    for lp in LEGACY_ZSH if comment == "#z" else []:
+        text = lp.sub("", text)
+    return text.rstrip("\n") + "\n\n" + blk
+
+def install_start_hook(mode=None, log=print):
+    """Make new terminals show the chosen fetch: a managed block in ~/.zshrc and, when fish is used
+    (CachyOS greets with plain fastfetch), a fish_greeting at the end of config.fish."""
+    mode = mode or start_mode()
+    cmd = {"anim": "rice-fetch", "still": "fastfetch", "off": ""}[mode]
+    zrc = core.HOME / ".zshrc"
+    if zrc.exists():
+        zbody = (f"if [[ -o login && $SHLVL -le 2 ]]; then\n"
+                 f"  if command -v rice-fetch >/dev/null; then rice-fetch; else fastfetch --logo-type small 2>/dev/null; fi\nfi\n"
+                 if mode == "anim" else
+                 "[[ -o login && $SHLVL -le 2 ]] && fastfetch 2>/dev/null\n" if mode == "still" else ": # nothing\n")
+        old = zrc.read_text(errors="replace")
+        new = _block(old, zbody, "#z")
+        if new != old:
+            zrc.write_text(new)
+    fish = core.CFG / "fish/config.fish"
+    if fish.exists() or os.path.basename(os.environ.get("SHELL", "")) == "fish":
+        fbody = "function fish_greeting\n" + (f"    {cmd}\n" if cmd else "") + "end\n"
+        old = fish.read_text(errors="replace") if fish.exists() else ""
+        new = _block(old, fbody)
+        if new != old:
+            fish.parent.mkdir(parents=True, exist_ok=True)
+            fish.write_text(new)
+    log(f"New terminals show: {START[mode].lower()}")
+
 def load_settings():
     s = default_settings()
     if SETTINGS.exists():
@@ -74,6 +121,7 @@ def load_settings():
             saved = json.loads(SETTINGS.read_text())
             s["logo"].update(saved.get("logo", {}))
             s["info"].update(saved.get("info", {}))
+            s["start"] = saved.get("start", "anim")
             if saved.get("modules"):
                 known = {m["id"] for m in saved["modules"]}
                 s["modules"] = [m for m in saved["modules"] if m["id"] in MOD] + [m for m in s["modules"] if m["id"] not in known]
@@ -227,6 +275,7 @@ def apply(s, log=print):
     FDATA.mkdir(parents=True, exist_ok=True)
     ANIM.write_text(json.dumps(anim_json(s, logo, FF_CONF), ensure_ascii=False))
     save_settings(s)
+    install_start_hook(s.get("start", "anim"), log)
     log("fastfetch config written. Run rice-fetch (animated) or fastfetch (still logo)")
 
 def restore_original(log=print):

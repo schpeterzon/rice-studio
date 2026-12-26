@@ -403,6 +403,16 @@ class FetchPage(Gtk.Box):
         self._groups.append(g)
         self.page.add(g)
 
+        g = Adw.PreferencesGroup(title="When a terminal opens", description="Saved right away, for kitty (zsh) and fish")
+        def set_start(v):
+            self.s["start"] = v
+            fetch.save_settings(self.s)
+            bg(lambda: fetch.install_start_hook(v, log=lambda m: None),
+               lambda _, err: self.win.toast(f"Problem: {err}" if err else f"New terminals show: {fetch.START[v].lower()}"))
+        combo(g, "Show", fetch.START, self.s.get("start", "anim"), set_start)
+        self._groups.append(g)
+        self.page.add(g)
+
         g = Adw.PreferencesGroup(title="Info lines")
         def setI(k):
             def f(v):

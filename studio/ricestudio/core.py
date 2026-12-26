@@ -1426,6 +1426,14 @@ def apply_terminal(preset, log):
     apply_blur_strength(t, log)
     _reload_kitty()
 
+def _fetch_hook(log):
+    """A preset's shell files must not undo the Fetch tab's choice of what new terminals show."""
+    try:
+        from . import fetch
+        fetch.install_start_hook(log=log)
+    except Exception as e:
+        log(f"Could not set what new terminals show: {e}")
+
 def apply_shell(preset, log):
     sh = preset.data["shell"]
     if sh.get("mode") == "raw":
@@ -1437,6 +1445,7 @@ def apply_shell(preset, log):
             elif tgt.exists() and "Rice Studio" in tgt.read_text(errors="ignore")[:400]:
                 tgt.unlink()  # this preset had no such file - remove the one we generated
         log("Your saved shell files restored")
+        _fetch_hook(log)
         return
     (CFG / "starship.toml").write_text(starship_toml(sh, preset.data["terminal"]["colors"]))
     if sh.get("zsh"):
@@ -1447,6 +1456,7 @@ def apply_shell(preset, log):
         z.write_text("# Managed by Rice Studio\n" + src)
         if not find_zsh():
             log("Note: zsh is not installed yet: " + install_hint("zsh"))
+    _fetch_hook(log)
     log(f"Prompt: {sh.get('prompt', 'informative')}")
 
 def apply(preset, parts=None, log=print, restore_point=True):

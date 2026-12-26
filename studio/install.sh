@@ -49,4 +49,8 @@ DESK
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 # The older rice-theme timer would fight with Rice Studio's schedule
 systemctl --user disable --now rice-theme.timer 2>/dev/null || true
+# keep new terminals on the Fetch tab's choice when an older Rice Studio ~/.zshrc runs plain fastfetch
+if grep -q "Rice Studio" "$HOME/.zshrc" 2>/dev/null; then
+  (cd "$APPDATA/app" && python3 -c "from ricestudio import fetch; fetch.install_start_hook(log=lambda m: None)") || true
+fi
 echo "Rice Studio installed. Open it from the app menu, or run: rice-studio"
