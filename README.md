@@ -328,7 +328,7 @@ rice-studio update [--check]        update from GitHub, or only look
 
 Rice Studio looks at GitHub when it starts. If the branch you installed from has new commits, a banner appears. **Update…** lists them, installs them and offers to restart the app. *Check for updates* in the menu does the same at any time, and you can turn off the check at start there.
 
-- It uses the folder you ran `setup.sh` in, with the credentials git already has there.
+- It uses the folder you ran `setup.sh` in. If that folder is gone, the new version is downloaded from GitHub instead.
 - A clean checkout is moved forward and installed. If you changed files in it, the new version is installed from a temporary copy and your folder stays as it is.
 - Presets, restore points and settings are kept. If the live wallpaper plugin changed, Plasma loads it after a restart or the next login.
 </details>
@@ -401,6 +401,18 @@ python3 generators/themes.py out/themes                     # needs ImageMagick
 ```
 
 `generators/readme_art.py` draws the planet, the moons, the palettes and the waves on this page.
+</details>
+
+<details>
+<summary><b>Licence and credits</b></summary>
+<br>
+
+Rice Studio is free software under the [MIT licence](LICENSE), and so are its wallpapers, live scenes and pixel art. Some parts come from others:
+
+- **Fonts** in the text logos keep their own licences, listed in [`LICENSES.txt`](studio/data/fetch/fonts/LICENSES.txt).
+- **Palettes**: [Catppuccin](https://github.com/catppuccin/catppuccin), [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme), [Gruvbox](https://github.com/morhetz/gruvbox), [Nord](https://github.com/nordtheme/nord), [Everforest](https://github.com/sainnhe/everforest), [Kanagawa](https://github.com/rebelot/kanagawa.nvim) and [Rosé Pine](https://github.com/rose-pine/rose-pine-theme) were made by their authors.
+- **Tux** is drawn after the penguin Larry Ewing made with The GIMP.
+- **The CachyOS logo** belongs to [CachyOS](https://cachyos.org). Rice Studio is not part of CachyOS or KDE.
 </details>
 
 <p>

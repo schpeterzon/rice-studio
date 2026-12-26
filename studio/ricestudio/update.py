@@ -1,8 +1,8 @@
 """Self-update from the GitHub repo.
 
 install.sh writes app/version.json: the commit and branch that were installed and, when it ran from a
-git checkout, that checkout's path. Checking for updates fetches in that checkout (so it works for a
-private repo with the credentials git already has) and compares the installed commit with the branch
+git checkout, that checkout's path. Checking for updates fetches in that checkout (so a private fork
+works too, with the credentials git already has) and compares the installed commit with the branch
 on GitHub. Updating fast-forwards the checkout when it is clean, otherwise it exports the new version
 with `git archive` and leaves the checkout alone; either way it then runs install.sh again.
 Installs that did not come from a checkout fall back to GitHub's public API and tarballs.
