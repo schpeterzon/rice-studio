@@ -205,11 +205,14 @@ def _refine(folder, log):
         info = json.loads((folder / "info.json").read_text())
         if info.get("view") or lost(info):
             return
-        if plugin_installed() and not plugin_current():
-            install_plugin(log)      # the older engine would draw every bit of the new detail
-        was = folder.stat()
-        new = asciiart.convert(info["source"], folder, name=info.get("name"), fps=info["fps"],
-                               seconds=(info["frames"] + .5) / info["fps"], view=info["cols"], log=log)
+        was, seconds = folder.stat(), (info["frames"] + .5) / info["fps"]
+        if asciiart.detail(info["source"], info["fps"], seconds) < info["cols"] * 1.2:
+            new = dict(info, view=info["cols"])      # a long video, made with all the detail there is room for
+        else:
+            if plugin_installed() and not plugin_current():
+                install_plugin(log)      # the older engine would draw every bit of the new detail
+            new = asciiart.convert(info["source"], folder, name=info.get("name"), fps=info["fps"],
+                                   seconds=seconds, view=info["cols"], log=log)
         (folder / "info.json").write_text(json.dumps(dict(new, created=info["created"]), indent=2))
         os.utime(folder, ns=(was.st_atime_ns, was.st_mtime_ns))      # its place in the list
     except Exception as e:

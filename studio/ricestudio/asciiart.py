@@ -15,7 +15,7 @@ from pathlib import Path
 CELL_ASPECT = 2.0          # a terminal/monospace cell is about twice as tall as it is wide
 RAMP = " .:-=+*#%@"
 MOST = 1600                # characters across: more than this can't be told apart on a screen
-ROOM = 3e6, 32e6           # bytes of colours to keep at most, for a still picture and for a moving one
+ROOM = 3e6, 96e6           # bytes of colours to keep at most, for a still picture and for a moving one
 
 def _pil():
     try:
@@ -57,6 +57,11 @@ def _length(path):
         return float(r.stdout.strip())
     except ValueError:
         return None
+
+def detail(src, fps=1, seconds=1):
+    """How many characters across convert() keeps of a file."""
+    w, h, animated = probe(src)
+    return _detail(w, h, math.ceil(fps * min(seconds, _length(src) or seconds)) if animated else 1)
 
 def _detail(w, h, frames):
     """How many characters across to keep of a w×h file: as many as fit, so the size can be chosen later."""
@@ -110,7 +115,7 @@ def convert(src, dest_dir, name=None, cols=None, fps=12, seconds=10, contrast=1.
         cols = int(max(20, min(600, cols)))
         view = view or cols
     else:
-        cols = max(20, _detail(w, h, math.ceil(fps * min(seconds, _length(src) or seconds)) if animated else 1))
+        cols = max(20, detail(src, fps, seconds))
     rows = max(8, round(cols * h / w / CELL_ASPECT))
     log(f"Converting {src.name}: {w}×{h} → {cols}×{rows} characters" + (f", {fps} fps" if animated else ""))
     if shutil.which("ffmpeg"):
