@@ -8,7 +8,7 @@ function sceneInfo(k) {
   return m ? { kind: "anim", name: m.name, about: "Your own, in moving characters. Your pointer drags through it like water." } : { kind: "video", name: baseName(k), about: "Plays as it is, in a loop and without sound." }
 }
 const onDesktop = k => Object.values(LV.now).includes(k), anyOn = () => Object.keys(LV.now).length > 0
-const videos = () => [...new Set([...Object.values(LV.now), LV.s.last_video].filter(k => k && !isScene(k) && !mediaOf(k)))]
+const videos = () => [...new Set([...Object.values(LV.now), LV.s.last_video].filter(k => k && k !== "gone" && !isScene(k) && !mediaOf(k)))]
 VIEW.live = v => {
   v.classList.add("v-shelf"); const pic = el("div.pic", { "data-pic": true }), at = e => { const r = boxOf(pic); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height] }
   pic.addEventListener("pointermove", e => LV.eng?.pointer(...at(e))); pic.addEventListener("pointerleave", () => LV.eng?.leave()); pic.addEventListener("pointerdown", e => LV.eng?.click(...at(e)))
@@ -16,7 +16,7 @@ VIEW.live = v => {
 }
 ENTER.live = async instant => {
   showScene(instant); thumbs(); const first = !LV.ready, d = await ask("live"); if (!d) return
-  takeLive(d); LV.ready = true; const k = Object.values(LV.now)[0]; if (first && k && S.view === "live") return pickScene(k, true)
+  takeLive(d); LV.ready = true; const k = Object.values(LV.now).find(q => q !== "gone"); if (first && k && S.view === "live") return pickScene(k, true)
   if (!isScene(S.scene) && !mediaOf(S.scene) && !videos().includes(S.scene)) return pickScene(S.scenes[0][0])
   fillScenes(); fillLive(); LV.eng?.size(LV.s.size); LV.eng?.charSize(mediaSize()); Stage.moon = onDesktop(S.scene) ? 42 : null
 }
@@ -81,16 +81,16 @@ async function liveWork(words, name, ...args) {
   return d
 }
 async function useScene() {
-  const k = S.scene, { kind, name } = sceneInfo(k), was = { ...LV.now }, back = Object.values(was)[0]
+  const k = S.scene, { kind, name } = sceneInfo(k), back = Object.values(LV.now).find(q => q !== "gone")
   const d = await liveWork("Setting it up…", "live_use", kind, k, LV.s, LV.screen); if (!d) return
   toast(kind === "scene" || kind === "anim" ? `${name} is moving on your desktop.` : `${name} is playing on your desktop.`, back === k ? null : "Undo", () => back ? liveWork("Going back…", "live_use", sceneInfo(back).kind, back, LV.s, LV.screen) : liveOff())
   setTimeout(checkLook, 1200)
 }
 async function liveOff() { if (await liveWork("Going back to your picture…", "live_off")) { toast("Your picture wallpaper is back."); setTimeout(checkLook, 1200) } }
 async function deleteMedia(m) {
-  if (!await yesNo(`Delete ${m.name}?`, ["The converted copy is removed. The file it was made from stays."], "Delete", { bad: true, no: "Keep it" })) return
-  const d = await ask("live_delete", m.id); if (!d) return
-  takeLive(d); delete LV.data[m.id]; pickScene(S.scenes[0][0], true); fillScenes(); toast(`${m.name} is deleted.`)
+  if (!await yesNo(`Delete ${m.name}?`, ["The converted copy is removed. The file it was made from stays.", onDesktop(m.id) && "It's on your desktop now, so your picture wallpaper comes back."].filter(Boolean), "Delete", { bad: true, no: "Keep it" })) return
+  const on = onDesktop(m.id), d = await ask("live_delete", m.id); if (!d) return
+  takeLive(d); delete LV.data[m.id]; pickScene(S.scenes[0][0], true); fillScenes(); toast(on ? `${m.name} is deleted. Your picture wallpaper is back.` : `${m.name} is deleted.`); if (on) setTimeout(checkLook, 1200)
 }
 function pickScene(k, show) {
   S.scene = k; LV.changed = false; $$(".v-live .card").forEach(c => c.setAttribute("aria-selected", c.dataset.k === k)); fillLive(); showScene()

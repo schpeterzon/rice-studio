@@ -242,7 +242,8 @@ def live_page():
     for screen, c in live.current().items():
         if c.get("plugin") == live.PLUGIN_ID:
             kind = c.get("Mode") or "scene"
-            now[str(screen)] = c.get("Scene") if kind == "scene" else str(Path(c["Anim"]).parent) if kind == "anim" else c.get("Video")
+            value = c.get("Scene") if kind == "scene" else str(Path(c["Anim"]).parent) if kind == "anim" else c.get("Video")
+            now[str(screen)] = value if kind == "scene" or Path(value or "/-").exists() else "gone"      # its file was removed
     return {"settings": live.load_settings(), "media": media, "now": now, "screens": screen_list()}
 
 

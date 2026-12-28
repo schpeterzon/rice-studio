@@ -156,10 +156,10 @@ def current():
     except Exception:
         return {}
 
-def back_to_picture(log=print):
-    """Switch live wallpapers off. Plasma keeps the settings of every wallpaper type, so going back to the
+def back_to_picture(log=print, only=None):
+    """Switch live wallpapers off, on every screen or only on those listed. Plasma keeps the settings of every wallpaper type, so going back to the
     type that was there before brings back the same picture, slideshow or colour."""
-    js = (f"var n=0;for(const d of desktops()){{if(d.wallpaperPlugin!='{PLUGIN_ID}')continue;"
+    js = (f"var n=0;const only={json.dumps(only)};for(const d of desktops()){{if(d.wallpaperPlugin!='{PLUGIN_ID}'||only&&!only.includes(d.screen))continue;"
           f"d.currentConfigGroup=['Wallpaper','{PLUGIN_ID}','General'];"
           "d.wallpaperPlugin=String(d.readConfig('Before')||'org.kde.image');n++;}print(n);")
     from . import watch
@@ -229,7 +229,11 @@ def convert(src, name=None, cols=None, fps=12, seconds=10, log=print):
         shutil.rmtree(dest, ignore_errors=True)
         raise
 
-def delete_media(item):
+def delete_media(item, log=print):
+    """Remove a conversion. Screens that show it get their picture back first, or they would be left empty."""
+    on = [s for s, c in current().items() if c.get("Mode") == "anim" and Path(split_anim(c["Anim"])[0]).parent == Path(item["dir"])]
+    if on:
+        back_to_picture(log, on)
     shutil.rmtree(item["dir"], ignore_errors=True)
 
 
