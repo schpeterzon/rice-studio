@@ -14,7 +14,7 @@ WallpaperItem {
     function engineUrl() {
         var q = "?hud=0&fps=" + cfg.Fps + "&color=" + encodeURIComponent(cfg.Color || "source");
         if (mode === "anim" && cfg.Anim)
-            q += "&anim=" + encodeURIComponent(cfg.Anim);      // character size follows the conversion
+            q += "&anim=" + encodeURIComponent(cfg.Anim);      // with the size of its characters: …/anim.js#size=10
         else
             q += "&scene=" + encodeURIComponent(cfg.Scene || "eye") + "&size=" + cfg.FontSize + "&auto=" + cfg.AutoCycle;
         if (cfg.Audio)

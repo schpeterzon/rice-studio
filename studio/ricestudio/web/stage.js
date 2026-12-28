@@ -19,6 +19,7 @@ const Stage = {
   render() { const r = this.to || this.pic; if (!r || !this.paint) return; const d = Math.min(2.5, devicePixelRatio || 1), w = Math.round(r.w * d), h = Math.round(r.h * d), b = this.bmp && this.bmp !== this.old && this.bmp.width === w && this.bmp.height === h ? this.bmp : canvas(w, h), c = b.getContext("2d"); c.setTransform(1, 0, 0, 1, 0, 0); this.hit = this.paint(c, w, h) || this.hit; this.bmp = b; this.dirty = true },
   unfreeze() { this.dirty = true },
   frame(now) {
+    if (S.all) return
     let busy = false
     if (this.to) { const k = clamp((now - this.t0) / this.dur), e = ease(k); for (const f of ["x", "y", "w", "h", "r", "a"]) this.pic[f] = this.from[f] + (this.to[f] - this.from[f]) * e; for (const f of ["cx", "cy", "rx", "ry", "tilt", "a"]) this.orbit[f] = this.orbitFrom[f] + (this.orbitTo[f] - this.orbitFrom[f]) * e; if (k >= 1) this.to = null; busy = true }
     if (this.wipe < 1) { this.wipe = clamp((now - this.w0) / 760); if (this.wipe >= 1) this.old = null; busy = true }

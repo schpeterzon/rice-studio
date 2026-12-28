@@ -1794,7 +1794,8 @@ class Window(Adw.ApplicationWindow):
                      for h, m, dd in rows if ids]
             data = {"enabled": en.get_active(), "slots": sorted(slots, key=lambda x: x["time"])}
             try:
-                core.save_schedule(data, core.launcher_path())
+                if core.save_schedule(data, core.launcher_path()):
+                    core.start_scheduled()
                 self.toast("Schedule saved" + (" and turned on" if data["enabled"] else " (switched off)"))
             except Exception as e:
                 self.toast(f"Could not save schedule: {e}")

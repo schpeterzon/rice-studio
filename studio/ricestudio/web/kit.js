@@ -21,11 +21,11 @@ const field = (name, control, sub) => el("div.fld", {}, el("span", {}, name, sub
 const group = (title, ...kids) => el("section.grp", {}, title && el("h3", title), ...kids)
 // ---------------------------------------------------------------- popovers, dialogs, toasts
 let popped = null
-function closePop() { if (!popped) return; const { p, a, back } = popped; popped = null; a.setAttribute("aria-expanded", "false"); p.classList.remove("on"); setTimeout(() => p.remove(), 180); if (back) a.focus({ preventScroll: true }) }
-function popover(anchor, fill, { w = 260, right } = {}) {
+function closePop() { if (!popped) return; const { p, a, back, closed } = popped; popped = null; a.setAttribute("aria-expanded", "false"); p.classList.remove("on"); setTimeout(() => p.remove(), 180); if (back) a.focus({ preventScroll: true }); closed?.() }
+function popover(anchor, fill, { w = 260, right, closed } = {}) {
   if (popped) { const same = popped.a === anchor; closePop(); if (same) return }
   const p = el("div.pop", { style: `width:${Math.min(w, app.clientWidth - 20)}px` })
-  p.append(fill(() => { if (popped) popped.back = true; closePop() })); app.append(p); popped = { p, a: anchor, right }; placePop()
+  p.append(fill(() => { if (popped) popped.back = true; closePop() })); app.append(p); popped = { p, a: anchor, right, closed }; placePop()
   anchor.setAttribute("aria-expanded", "true"); requestAnimationFrame(() => p.classList.add("on"))
   p.addEventListener("keydown", e => { const f = $$("button,input", p), i = f.indexOf(document.activeElement); if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); f[(i + (e.key === "ArrowDown" ? 1 : -1) + f.length) % f.length]?.focus() } })
   return p
@@ -52,4 +52,4 @@ function toast(msg, act, on, hold) {
   return away
 }
 addEventListener("pointerdown", e => { if (popped && !popped.p.contains(e.target) && !popped.a.contains(e.target)) closePop() }, true)
-addEventListener("keydown", e => { if (e.key === "Escape") { if (popped) { popped.back = true; closePop() } else dialog.shut?.() } })
+addEventListener("keydown", e => { if (e.key === "Escape") { if (popped) { popped.back = true; closePop() } else if (dialog.shut) dialog.shut(); else showAll(null) } })

@@ -187,6 +187,7 @@ class LivePage(Adw.PreferencesPage):
                 live.save_settings(self.s)
             return f
         spin(g, "Character size", 8, 40, s["size"], setk("size", int), subtitle="Smaller means more detail and more work for the GPU")
+        spin(g, "Character size of your pictures", 4, 40, s["media_size"], setk("media_size", int), subtitle="For converted pictures and videos")
         spin(g, "Frames per second", 10, 60, s["fps"], setk("fps", int), step=5)
         combo(g, "Change scene", [(0, "Never"), (60, "Every minute"), (300, "Every 5 minutes"), (900, "Every 15 minutes")],
               s["auto"], setk("auto", int))
@@ -248,10 +249,9 @@ class LivePage(Adw.PreferencesPage):
         grp = Adw.PreferencesGroup()
         name = Adw.EntryRow(title="Name", text=Path(path).stem)
         grp.add(name)
-        vals = {"cols": 200, "fps": 12, "seconds": 10}
-        spin(grp, "Detail (characters across)", 40, 480, 200, lambda v: vals.__setitem__("cols", int(v)), step=20)
+        vals = {"fps": 12, "seconds": 10}
         spin(grp, "Frames per second", 1, 30, 12, lambda v: vals.__setitem__("fps", int(v)), subtitle="Videos and GIFs only")
-        spin(grp, "Length in seconds", 1, 60, 10, lambda v: vals.__setitem__("seconds", int(v)), subtitle="Longer files take more memory")
+        spin(grp, "Length in seconds", 1, 60, 10, lambda v: vals.__setitem__("seconds", int(v)), subtitle="A longer one keeps less detail")
         dlg.set_extra_child(grp)
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("go", "Convert")
@@ -263,7 +263,7 @@ class LivePage(Adw.PreferencesPage):
             def done(info, err):
                 self.win.toast(f"Problem: {err}" if err else f"“{info['name']}” is ready", timeout=8 if err else 4)
                 self.fill()
-            bg(lambda: live.convert(path, name.get_text() or None, vals["cols"], vals["fps"], vals["seconds"], log=lambda m: None), done)
+            bg(lambda: live.convert(path, name.get_text() or None, None, vals["fps"], vals["seconds"], log=lambda m: None), done)
         dlg.connect("response", resp)
         dlg.present(self.win)
 

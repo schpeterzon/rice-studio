@@ -32,7 +32,7 @@ const ctx = cv.getContext('2d', { alpha: false });
 const P = new URLSearchParams(location.search);
 let FS = +P.get('size') || 14, FS0 = FS;   // FS0: the chosen size; some scenes draw a bit finer
 let W, H, cols, rows, cw, ch, AR, N, chars, lvl, order;
-let now = 0;
+let now = 0, fitted = false;
 
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const cc = s => s.charCodeAt(0);
@@ -60,6 +60,7 @@ function resize() {
   ctx.font = `${FS}px ui-monospace,"DejaVu Sans Mono",Menlo,Consolas,monospace`;
   ctx.textBaseline = 'top';
   cw = ctx.measureText('M').width; ch = Math.round(FS * 1.18);
+  if (fitted) { cw = Math.max(2, Math.round(.6 * FS * dpr)) / dpr; ch = Math.max(4, Math.round(1.18 * FS * dpr)) / dpr; }   // pictures: whole pixels, for the graphics card
   cols = Math.ceil(W / cw); rows = Math.ceil(H / ch); AR = ch / cw; N = cols * rows;
   chars = new Uint16Array(N); lvl = new Uint8Array(N); order = new Int32Array(N);
   cbuf = new Uint16Array(N); TEX = new Float32Array(N);
@@ -795,55 +796,148 @@ scn({ name: 'Snowfall', gain: 1.35, bg: '#05070f',
 const AC = [0, 0, 0], AST = [[60, 255, 140], [40, 210, 170], [90, 100, 220], [190, 70, 200]];
 function grad2(h) { const t = clamp(h * 1.3) * (AST.length - 1), k = Math.min(AST.length - 2, t | 0), f = t - k, a = AST[k], b = AST[k + 1]; for (let j = 0; j < 3; j++) AC[j] = a[j] + (b[j] - a[j]) * f; }
 
-// ---------- converted pictures / videos (made by `rice-studio ascii convert`) ----------
-const ANIM_SRC = P.get('anim') || (Object.keys(window.RICE_ASCII || {}).length ? 'embedded' : '');
+// ---------- your own pictures and videos in characters. From here to "end of pictures" the app and the wallpaper have the same code ----------
 const TINTS = { green: [[0, 40, 15], [40, 200, 90], [210, 255, 220]], amber: [[40, 15, 0], [230, 140, 20], [255, 235, 180]],
   ice: [[5, 20, 45], [70, 150, 230], [230, 245, 255]], mono: [[30, 30, 30], [150, 150, 150], [250, 250, 250]], sunset: [[40, 5, 60], [230, 70, 110], [255, 220, 140]] };
+const UNIT = 7.2, WAVES = 32;   // waves are measured in widths of a 12 px character, so they look the same at every size
+const picture = { name: 'Media', bg: '#000', rgb: true, a: null, err: '', want: 0, tint: null, lut: null, gl: undefined, trail: [],
+  init() { this.trail.length = 0; this.shown = ''; if (this.load) this.load(); },
+  async decode(a) {
+    const s = atob(a.data), bin = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) bin[i] = s.charCodeAt(i);
+    const out = new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate')));
+    this.px = new Uint8Array(await out.arrayBuffer()); this.a = a; this.small = null; this.shown = '';
+  },
+  setTint(name) {
+    const c = this.tint = TINTS[name] || null; this.shown = '';
+    this.lut = c && Array.from({ length: 256 }, (_, i) => { const t = i / 255 * 2, k = Math.min(1, t | 0), f = t - k; return k12(...c[k].map((v, j) => Math.round(v + (c[k + 1][j] - v) * f))); });
+  },
+  fine() { if (this.gl === undefined) this.gl = glPicture(); return !!this.gl; },
+  // the chosen character size, or one that goes with the number of characters the picture was made with
+  charSize() { const a = this.a, z = this.want || (a ? Math.round(clamp(W / ((a.view || a.cols) * .6), 6, 40)) : 14); return this.fine() ? z : Math.max(6, Math.round(z)); },
+  // the pointer drags through the picture like water, and a click sends out a ring: [x, y, radius, strength, width, light]
+  waves() {
+    const u = cw / UNIT, v = ch / UNIT, tr = this.trail, out = [];
+    if (M.speed * u > 3 && !(tr.length && now - tr[tr.length - 1].t < .08)) tr.push({ x: M.x, y: M.y, t: now });
+    while (tr.length && now - tr[0].t > 1.6) tr.shift();
+    for (const r of tr) { const g = now - r.t; out.push([r.x * u, r.y * v, g * 22, 1.4 * Math.exp(-g * 2.2), 10, .06]); }
+    for (const r of ripples) { const g = now - r.t; if (g < 2.5) out.push([r.x * u, r.y * v, g * 40, 3 * Math.exp(-g * 1.5), 30, .08]); }
+    return out.slice(-WAVES);
+  },
+  step(t) {
+    const a = this.a; if (!a) return;
+    // the picture covers the screen; one of its cells is twice as tall as it is wide
+    const fr = Math.floor(t * a.fps) % a.frames, at = fr * a.cols * a.rows * 3, w = this.waves(), light = A * .15, gain = a.gain || 1.25;
+    const calm = !w.length && light < .004, was = this.shown; this.shown = calm ? 'frame ' + fr : ''; this.fresh = !calm || this.shown !== was;
+    if (!this.fresh) return;   // a still picture that nobody touches needs no work
+    const s = Math.max(W / a.cols, H / a.rows / 2), pw = a.cols * s, ph = a.rows * 2 * s, map = [UNIT / pw, UNIT / ph, .5 - W / 2 / pw, .5 - H / 2 / ph];
+    if (this.fine()) return this.gl.draw({ a, px: this.px, at, w, map, foot: [cw / pw, ch / ph], light, gain, tint: this.tint });
+    const p = this.shrink(at), u = cw / UNIT, v = ch / UNIT, lut = this.lut, buf = cbuf;
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const X = x * u, Y = y * v; let sx = X + u / 2, sy = Y + v / 2, boost = 0;
+      for (const r of w) { const ex = X - r[0]; if (ex > r[2] + 11 || ex < -r[2] - 11) continue; const ey = Y - r[1], e = Math.hypot(ex, ey) + .001, q = e - r[2]; if (q * q > r[4] * 4) continue; const m = r[3] * Math.exp(-q * q / r[4]); sx += ex / e * m; sy += ey / e * m; boost += m * r[5]; }
+      const i = Math.floor((sx * map[0] + map[2]) * p.cols), j = Math.floor((sy * map[1] + map[3]) * p.rows); if (i < 0 || j < 0 || i >= p.cols || j >= p.rows) continue;
+      const k = p.at + (j * p.cols + i) * 3, r = p.px[k], g = p.px[k + 1], b = p.px[k + 2], L = (.299 * r + .587 * g + .114 * b) / 255 + boost + light; if (L < .07) continue;
+      const n = y * cols + x, m = gain * (1 + boost * 2); chars[n] = rc(Math.min(1, L)); buf[n] = (lut ? lut[clamp(L * 255 | 0, 0, 255)] : k12(r * m, g * m, b * m)) + 1;
+    }
+  },
+  // without the graphics card: a detailed still picture, averaged down to about one cell per character
+  shrink(at) {
+    const a = this.a, k = a.frames > 1 ? 1 : Math.floor(a.cols / cols); if (k < 2) return { px: this.px, cols: a.cols, rows: a.rows, at };
+    if (this.small && this.small.k === k) return this.small;
+    const c = Math.floor(a.cols / k), r = Math.floor(a.rows / k), px = new Uint8Array(c * r * 3);
+    for (let y = 0; y < r; y++) for (let x = 0; x < c; x++) for (let j = 0; j < 3; j++) { let v = 0; for (let n = 0; n < k; n++) for (let m = 0; m < k; m++) v += this.px[((y * k + n) * a.cols + x * k + m) * 3 + j]; px[(y * c + x) * 3 + j] = v / k / k; }
+    return this.small = { px, cols: c, rows: r, at: 0, k };
+  },
+  draw() {
+    if (this.a && !this.fresh) return;
+    if (this.a && this.fine()) { if (!this.direct) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.gl.canvas, 0, 0); ctx.restore(); } return; }
+    drawRGB(this.bg);
+    if (!this.a) { ctx.fillStyle = '#888'; ctx.fillText(this.err || 'loading…', 20, 20); }
+  } };
+
+// Small characters are hundreds of thousands, too many to write one by one in every frame. The graphics card does it
+// in two steps: first one point for every character (its colour, and which character), then the characters themselves.
+function glPicture() {
+  const cv2 = document.createElement('canvas'), gl = cv2.getContext('webgl2', { alpha: false, antialias: false, depth: false, failIfMajorPerformanceCaveat: true });
+  if (!gl) return null;
+  const build = src => {
+    const p = gl.createProgram(), at = {};
+    for (const [type, text] of [[gl.VERTEX_SHADER, `void main() { gl_Position = vec4(vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2. - 1., 0, 1); }`], [gl.FRAGMENT_SHADER, src]]) { const s = gl.createShader(type); gl.shaderSource(s, '#version 300 es\nprecision highp float; precision highp int;\n' + text); gl.compileShader(s); gl.attachShader(p, s); }
+    gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return { p, u: n => n in at ? at[n] : at[n] = gl.getUniformLocation(p, n) };
+  };
+  const texture = (unit, min, mag) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, min], [gl.TEXTURE_MAG_FILTER, mag], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
+  let cells, glyphs;
+  try {
+    cells = build(`
+      uniform sampler2D pic; uniform vec4 wave[${WAVES}]; uniform vec2 look[${WAVES}]; uniform int waves; uniform vec2 cell, foot; uniform vec4 map;
+      uniform float lod, gain, light; uniform bool tinted; uniform vec3 tint[3]; out vec4 o;
+      void main() {
+        vec2 p = floor(gl_FragCoord.xy) * cell, s = p + cell * .5; float boost = 0.;
+        for (int i = 0; i < waves; i++) { vec2 d = p - wave[i].xy; float e = length(d) + .001, q = e - wave[i].z, m = wave[i].w * exp(-q * q / look[i].x); s += d / e * m; boost += m * look[i].y; }
+        vec2 uv = s * map.xy + map.zw; vec3 c = vec3(0);
+        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) c += textureLod(pic, uv + ((vec2(x, y) + .5) * .25 - .5) * foot, lod).rgb;
+        c /= 16.; float L = dot(c, vec3(.299, .587, .114)) + boost + light; if (L < .07) { o = vec4(0); return; }
+        float n = min(9., floor(L * 10.)), t = clamp(L, 0., 1.) * 2.;
+        o = vec4(tinted ? t < 1. ? mix(tint[0], tint[1], t) : mix(tint[1], tint[2], t - 1.) : min(c * gain * (1. + boost * 2.), 1.), n / 9.);
+      }`);
+    glyphs = build(`
+      uniform sampler2D grid, atlas; uniform ivec2 cell; uniform int high; out vec4 o;
+      void main() {
+        ivec2 f = ivec2(gl_FragCoord.xy); f.y = high - 1 - f.y; ivec2 c = f / cell, g = f - c * cell; vec4 t = texelFetch(grid, c, 0);
+        o = vec4(t.rgb * texelFetch(atlas, ivec2(int(t.a * 9. + .5) * cell.x + g.x, g.y), 0).r, 1);
+      }`);
+  } catch (e) { console.warn('characters without the graphics card: ' + e.message); return null; }
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.bindVertexArray(gl.createVertexArray());
+  texture(0, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR); const grid = texture(1, gl.NEAREST, gl.NEAREST), buffer = gl.createFramebuffer(); texture(2, gl.NEAREST, gl.NEAREST);
+  gl.useProgram(glyphs.p); gl.uniform1i(glyphs.u('grid'), 1); gl.uniform1i(glyphs.u('atlas'), 2);
+  let from, at = -1, size = '', type = '';
+  // the ten characters next to each other; drawn large and averaged down, so they stay even at 4 px.
+  // The strokes of small ones are thinner than a pixel; averaged as light (the power) they stay as bright as large ones
+  const atlas = (fs, w, h) => {
+    const k = Math.max(1, Math.ceil(30 / fs)), light = clamp((fs - 6) / 10, 0, 1) * .55 + .45, c = document.createElement('canvas'); c.width = 10 * w * k; c.height = h * k; const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.font = `${fs * k}px ui-monospace,"DejaVu Sans Mono",Menlo,Consolas,monospace`; g.textBaseline = 'top'; const wide = g.measureText('M').width;
+    RAMP.forEach((r, i) => { g.save(); g.beginPath(); g.rect(i * w * k, 0, w * k, h * k); g.clip(); g.translate(i * w * k, 0); g.scale(w * k / wide, 1); g.fillText(S(r), 0, 0); g.restore(); });
+    const d = g.getImageData(0, 0, c.width, c.height).data, out = new Uint8Array(10 * w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < 10 * w; x++) { let v = 0; for (let n = 0; n < k; n++) for (let m = 0; m < k; m++) v += d[((y * k + n) * c.width + x * k + m) * 4]; out[y * 10 * w + x] = 255 * (v / k / k / 255) ** light; }
+    return out;
+  };
+  cv2.addEventListener('webglcontextlost', e => { e.preventDefault(); picture.gl = null; }); cv2.addEventListener('webglcontextrestored', () => { picture.gl = undefined; });
+  return { canvas: cv2, draw(q) {
+    const d = cv.width / W, w = Math.round(cw * d), h = Math.round(ch * d), a = q.a;
+    if (cv2.width !== cv.width || cv2.height !== cv.height) { cv2.width = cv.width; cv2.height = cv.height; }
+    if (from !== q.px || at !== q.at) {
+      gl.activeTexture(gl.TEXTURE0); const part = q.px.subarray(q.at, q.at + a.cols * a.rows * 3);
+      if (from !== q.px) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, a.cols, a.rows, 0, gl.RGB, gl.UNSIGNED_BYTE, part); else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, a.cols, a.rows, gl.RGB, gl.UNSIGNED_BYTE, part);
+      gl.generateMipmap(gl.TEXTURE_2D); from = q.px; at = q.at;
+    }
+    if (size !== cols + ',' + rows) { size = cols + ',' + rows; gl.activeTexture(gl.TEXTURE1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, buffer); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, grid, 0); }
+    if (type !== [FS, w, h].join()) { type = [FS, w, h].join(); gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 10 * w, h, 0, gl.RED, gl.UNSIGNED_BYTE, atlas(FS * d, w, h)); }
+    let u = cells.u; gl.useProgram(cells.p); gl.bindFramebuffer(gl.FRAMEBUFFER, buffer); gl.viewport(0, 0, cols, rows);
+    gl.uniform1i(u('waves'), q.w.length); if (q.w.length) { gl.uniform4fv(u('wave'), q.w.flatMap(r => r.slice(0, 4))); gl.uniform2fv(u('look'), q.w.flatMap(r => r.slice(4))); }
+    gl.uniform2f(u('cell'), cw / UNIT, ch / UNIT); gl.uniform2fv(u('foot'), q.foot); gl.uniform4fv(u('map'), q.map); gl.uniform1f(u('lod'), Math.max(0, Math.log2(Math.max(q.foot[0] * a.cols, q.foot[1] * a.rows) / 4)));
+    gl.uniform1f(u('gain'), q.gain); gl.uniform1f(u('light'), q.light); gl.uniform1i(u('tinted'), q.tint ? 1 : 0); if (q.tint) gl.uniform3fv(u('tint'), q.tint.flat().map(v => v / 255));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    u = glyphs.u; gl.useProgram(glyphs.p); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv2.width, cv2.height); gl.uniform2i(u('cell'), w, h); gl.uniform1i(u('high'), cv2.height); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  } };
+}
+// ---------- end of pictures ----------
+
+// made by `rice-studio ascii convert`. The size of the characters may follow the file name: /…/anim.js#size=8
+const [ANIM_SRC, ANIM_SIZE] = (P.get('anim') || (Object.keys(window.RICE_ASCII || {}).length ? 'embedded' : '')).split('#size=');
 if (ANIM_SRC) {
-  const tint = TINTS[P.get('color')] || null;
-  const lut = tint ? Array.from({ length: 256 }, (_, i) => { const t = i / 255 * 2, k = Math.min(1, t | 0), f = t - k, a = tint[k], b = tint[k + 1]; return k12(...a.map((v, j) => Math.round(v + (b[j] - v) * f))); }) : null;
-  scenes.push({ name: 'Media', bg: '#000', rgb: true, a: null, err: '',
-    init() {
-      if (this.loading) return; this.loading = true;
-      const ready = Object.values(window.RICE_ASCII || {})[0];
-      if (ready) { this.decode(ready).catch(e => this.err = String(e)); return; }   // embedded in the page
-      const sc = document.createElement('script');
-      sc.src = ANIM_SRC.startsWith('/') ? 'file://' + ANIM_SRC : ANIM_SRC;
-      sc.onload = () => { const a = Object.values(window.RICE_ASCII || {})[0]; if (a) this.decode(a).catch(e => this.err = String(e)); else this.err = 'no animation in ' + ANIM_SRC; };
-      sc.onerror = () => this.err = 'could not load ' + ANIM_SRC;
-      document.head.append(sc);
-    },
-    async decode(a) {
-      const bin = Uint8Array.from(atob(a.data), c => c.charCodeAt(0));
-      const out = new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate')));
-      this.px = new Uint8Array(await out.arrayBuffer()); this.a = a;
-      if (!P.get('size')) this.ownFS = Math.round(clamp(W / (a.cols * .6), 6, 40));   // about one source cell per character
-    },
-    step(t) {
-      const a = this.a, buf = cbuf; if (!a) return;
-      const fr = Math.floor(t * a.fps) % a.frames, base = fr * a.cols * a.rows * 3, px = this.px;
-      const s = Math.max(cols / a.cols, rows / a.rows), ox = (cols - a.cols * s) / 2, oy = (rows - a.rows * s) / 2;
-      const rp = ripples.filter(r => now - r.t < 2.5), gain = a.gain || 1.25, tr = this.trail || (this.trail = []);
-      if (M.speed > 3 && now - (tr.last || 0) > .08) { tr.push({ x: M.x, y: M.y, t: now }); tr.last = now; }   // the pointer drags through the picture like water
-      while (tr.length && now - tr[0].t > 1.6) tr.shift();
-      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-        let sx = x, sy = y, boost = 0;
-        for (const r of tr) { const age = now - r.t, rad = age * 22, ex = x - r.x; if (ex > rad + 6 || ex < -rad - 6) continue; const ey = (y - r.y) * AR, e = Math.hypot(ex, ey) + .001, w = e - rad; if (w * w > 40) continue; const amp = 1.4 * Math.exp(-age * 2.2) * Math.exp(-w * w / 10); sx += ex / e * amp; sy += ey / e * amp / AR; boost += amp * .06; }
-        for (const r of rp) { const ex = x - r.x, ey = (y - r.y) * AR, e = Math.hypot(ex, ey) + .001, age = now - r.t, w = e - age * 40, amp = 3 * Math.exp(-age * 1.5) * Math.exp(-w * w / 30); sx += ex / e * amp; sy += ey / e * amp / AR; boost += amp * .08; }
-        const u = Math.floor((sx - ox) / s), v = Math.floor((sy - oy) / s);
-        if (u < 0 || v < 0 || u >= a.cols || v >= a.rows) continue;
-        const j = base + (v * a.cols + u) * 3, r = px[j], g = px[j + 1], b = px[j + 2];
-        const L = (.299 * r + .587 * g + .114 * b) / 255 + boost + A * .15;
-        if (L < .07) continue;
-        const i = y * cols + x; chars[i] = rc(Math.min(1, L));
-        if (lut) buf[i] = lut[clamp(L * 255 | 0, 0, 255)] + 1;
-        else { const m = 1 + boost * 2; buf[i] = k12(Math.min(255, r * gain * m), Math.min(255, g * gain * m), Math.min(255, b * gain * m)) + 1; }
-      }
-    },
-    draw() {
-      drawRGB(this.bg);
-      if (!this.a) { ctx.fillStyle = '#888'; ctx.fillText(this.err || 'loading…', 20, 20); }
-    } });
+  picture.direct = true; picture.want = +(P.get('size') || ANIM_SIZE) || 0; picture.setTint(P.get('color'));
+  picture.load = function () {
+    if (this.loading) return; this.loading = true;
+    const take = () => { const a = Object.values(window.RICE_ASCII || {})[0]; if (a) this.decode(a).catch(e => this.err = String(e)); return a; };
+    if (take()) return;   // embedded in the page
+    const sc = document.createElement('script');
+    sc.src = ANIM_SRC.startsWith('/') ? 'file://' + ANIM_SRC : ANIM_SRC;
+    sc.onload = () => { if (!take()) this.err = 'no animation in ' + ANIM_SRC; };
+    sc.onerror = () => this.err = 'could not load ' + ANIM_SRC;
+    document.head.append(sc);
+  };
+  scenes.push(picture);
 }
 
 // ---------- renderer: one fillStyle per palette level ----------
@@ -874,7 +968,7 @@ const sb = scenes.map((s, i) => btn(`${i + 1} ${s.name}`, () => go(i)));
 hud.append(Object.assign(document.createElement('span'), { className: 'sep' }));
 const micB = btn('mic', toggleMic), autoB = btn('auto', toggleAuto); btn('hide', () => { hudOff = true; flash('press H to show controls'); refreshHud(); });
 function refreshHud() { sb.forEach((b, i) => b.classList.toggle('on', i === cur)); micB.classList.toggle('on', !!analyser); autoB.classList.toggle('on', autoSec > 0); }
-function go(i) { cur = (i + scenes.length) % scenes.length; autoAt = now; ripples.length = 0; refreshHud(); flash(scenes[cur].name); }
+function go(i) { cur = (i + scenes.length) % scenes.length; autoAt = now; picture.shown = ''; ripples.length = 0; refreshHud(); flash(scenes[cur].name); }
 function toggleAuto() { autoSec = autoSec ? 0 : 40; autoAt = now; flash(autoSec ? 'auto-cycle every 40s' : 'auto-cycle off'); refreshHud(); }
 function wake() { uiAt = now; }
 addEventListener('keydown', e => {
@@ -893,7 +987,9 @@ if (P.get('hud') === '0') { tip.style.opacity = 0; hud.classList.add('hide'); } 
 // ---------- loop ----------
 // fps cap (a wallpaper doesn't need 144 Hz) and a full pause while the page is hidden
 const FPS = +P.get('fps') || 60;
-let last = 0;
+let last = 0, direct = null;
+// a picture drawn by the graphics card is shown as it is: copying it into the other canvas takes far longer than drawing it
+function show(c) { if (c === direct) return; if (direct) direct.remove(); if (c) cv.after(c); cv.style.display = c ? 'none' : ''; direct = c; }
 function frame(ms) {
   if (document.hidden || ms - last * 1000 < 1000 / FPS - 3) { requestAnimationFrame(frame); return; }
   const t = ms / 1000, dt = Math.min(.05, t - last || .016); last = t; now = t;
@@ -913,10 +1009,10 @@ function frame(ms) {
   const showUi = !hudOff && t - uiAt < 2.5;
   hud.classList.toggle('hide', !showUi); if (!WALL) stage.classList.toggle('idle', !showUi && !idle);
   const s = scenes[cur];
-  const want = s.fs ? Math.max(6, Math.round(FS0 * s.fs)) : (s.ownFS || FS0);
-  if (want !== FS) { FS = want; resize(); }
+  const fit = s === picture && s.fine(), want = s === picture ? s.charSize() : s.fs ? Math.max(6, Math.round(FS0 * s.fs)) : FS0;
+  if (want !== FS || fit !== fitted) { FS = want; fitted = fit; resize(); }
   if (!s.ready) { s.init(); s.ready = true; }
-  lvl.fill(0); if (s.rgb) { cbuf.fill(0); GAIN = s.gain || 1.6; } s.step(t, dt); draw(s);
+  lvl.fill(0); if (s.rgb) { cbuf.fill(0); GAIN = s.gain || 1.6; } s.step(t, dt); draw(s); show(fit && s.a ? s.gl.canvas : null);
   while (ripples.length && now - ripples[0].t > 4) ripples.shift();
   requestAnimationFrame(frame);
 }

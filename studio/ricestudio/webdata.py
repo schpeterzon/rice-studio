@@ -237,7 +237,7 @@ def schedule():
 
 
 def live_page():
-    media = [{"id": m["dir"], "name": m.get("name") or Path(m["dir"]).name, "thumb": picture(m["thumb"])} for m in live.media_library()]
+    media = [{"id": m["dir"], "name": m.get("name") or Path(m["dir"]).name, "thumb": picture(m["thumb"]), "lost": live.lost(m)} for m in live.media_library()]
     now = {}
     for screen, c in live.current().items():
         if c.get("plugin") == live.PLUGIN_ID:
@@ -247,7 +247,7 @@ def live_page():
 
 
 def screen_list():
-    return [{"i": s["i"], "label": core.screen_label(s), "ratio": s["w"] / s["h"]} for s in core.screens()]
+    return [{"i": s["i"], "label": core.screen_label(s), "ratio": s["w"] / s["h"], "h": s["h"]} for s in core.screens()]
 
 
 def pairs(d):

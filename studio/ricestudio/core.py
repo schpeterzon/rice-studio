@@ -1238,7 +1238,8 @@ def bundle_assets(preset):
 
 def _live_media(cfg, preset_dir, log):
     """Live wallpaper settings with the converted animation found again (or copied back from the preset)."""
-    anim = cfg.get("Anim")
+    from . import live
+    anim, size = live.split_anim(cfg.get("Anim"))
     if not anim:
         return cfg
     found = locate(anim)
@@ -1250,7 +1251,7 @@ def _live_media(cfg, preset_dir, log):
                 shutil.copytree(src, dst)
             found = dst / Path(anim).name
     if found and found.exists():
-        return dict(cfg, Anim=str(found))
+        return dict(cfg, Anim=str(found) + size)
     log(f"Live wallpaper {Path(anim).parent.name} is not on this computer, skipped")
     return None
 
@@ -1781,12 +1782,15 @@ def load_schedule():
                                          {"time": "21:00", "preset": "night"}]}
 
 def save_schedule(s, launcher):
+    """Saves the times and sets the timer. Returns the look that belongs to this moment if the change made it a
+    different one: the timer only fires at the next time, so the caller switches to it (see start_scheduled)."""
+    before = _due(load_schedule()) if SCHED.exists() else None
     SCHED.write_text(json.dumps(s, indent=2))
     UNIT_DIR.mkdir(parents=True, exist_ok=True)
     svc, tmr = UNIT_DIR / "rice-studio.service", UNIT_DIR / "rice-studio.timer"
     if not s["enabled"] or not s["slots"]:
         run(["systemctl", "--user", "disable", "--now", "rice-studio.timer"])
-        return
+        return None
     svc.write_text(f"[Unit]\nDescription=Rice Studio scheduled look\nAfter=plasma-plasmashell.service\n\n"
                    f"[Service]\nType=oneshot\nExecStart={launcher} apply-scheduled\n")
     cal = "\n".join(f"OnCalendar=*-*-* {x['time']}:00" for x in s["slots"])
@@ -1794,6 +1798,15 @@ def save_schedule(s, launcher):
                    f"[Install]\nWantedBy=timers.target\n")
     run(["systemctl", "--user", "daemon-reload"])
     run(["systemctl", "--user", "enable", "--now", "rice-studio.timer"])
+    due = _due(s)
+    return due if due != before else None
+
+def _due(s):
+    return scheduled_preset() if s["enabled"] else None
+
+def start_scheduled(wait=False):
+    """Switch to the look the schedule has for now, the way the timer does it."""
+    return run(["systemctl", "--user", "start", *([] if wait else ["--no-block"]), "rice-studio.service"], timeout=300)
 
 def scheduled_preset(now=None):
     s = load_schedule()

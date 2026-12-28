@@ -12,7 +12,8 @@ Live ASCII wallpapers
   rice-studio live install                  (re)install the Plasma wallpaper plugin
 
 Converter
-  rice-studio ascii convert FILE [--name NAME] [--cols 200] [--fps 12] [--seconds 10] [--play]
+  rice-studio ascii convert FILE [--name NAME] [--fps 12] [--seconds 10] [--play]
+         [--cols N]                         keep only N characters across, for a smaller file
   rice-studio ascii play NAME               play a conversion in this terminal
 
 fastfetch
@@ -43,7 +44,8 @@ def live_cmd(argv):
     from . import live
     s = live.load_settings()
     screen = _opt(argv, "--screen", None, lambda v: int(v) - 1)
-    for key, name, cast in (("size", "--size", int), ("fps", "--fps", int), ("auto", "--auto", int), ("color", "--color", str)):
+    size = _opt(argv, "--size", None, int)
+    for key, name, cast in (("fps", "--fps", int), ("auto", "--auto", int), ("color", "--color", str)):
         v = _opt(argv, name, None, cast)
         if v is not None:
             s[key] = v
@@ -83,11 +85,13 @@ def live_cmd(argv):
         kind, value = "video", os.path.abspath(os.path.expanduser(target))
     else:
         print(f"Unknown: {target}. Try: rice-studio live"); return 1
+    if size is not None:
+        s["media_size" if kind == "anim" else "size"] = size
     live.save_settings(s)
     if preview:
         if kind == "video":
             print("Videos play as they are; open the file in a video player to preview it"); return 1
-        print(live.preview({"scene": value} if kind == "scene" else {"anim": value, "color": s["color"]})); return 0
+        print(live.preview({"scene": value} if kind == "scene" else {"anim": value, "color": s["color"], "size": s["media_size"]})); return 0
     live.set_wallpaper(live.config_for(kind, value, s), screen=screen, log=lambda m: print("  " + m))
     return 0
 
@@ -104,7 +108,7 @@ def ascii_cmd(argv):
         asciiart.play_in_terminal(m["anim"]); return 0
     argv = argv[1:]
     name = _opt(argv, "--name")
-    cols = _opt(argv, "--cols", 200, int)
+    cols = _opt(argv, "--cols", None, int)
     fps = _opt(argv, "--fps", 12, int)
     secs = _opt(argv, "--seconds", 10, float)
     play = _flag(argv, "--play")

@@ -9,7 +9,7 @@ const pointAt = d => RS.list[RS.list.indexOf(point()) - d]
 
 VIEW.restore = v => {
   v.append(el("div.hero", {}, el("div.info"), el("div.picw", {}, el("div.pic", { "data-pic": true }))), el("div.timeline", {}, el("div.time", { role: "listbox", "aria-label": "Restore points" })))
-  $(".timeline", v).addEventListener("wheel", e => { if (!e.deltaX) { e.preventDefault(); e.currentTarget.scrollLeft += e.deltaY } }, { passive: false })
+  wheelRow($(".timeline", v))
   $(".time", v).addEventListener("keydown", e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key], n = d && RS.list[RS.list.indexOf(point()) + d]; if (n) { e.preventDefault(); pickPoint(n.id); $(".pt[aria-selected=true]")?.focus({ preventScroll: true }) } })
   takePoints({ points: [], max: 25 }); fillPoints(); fillRestore()
 }
@@ -97,7 +97,7 @@ function layPoints() {
   $$(".pt", box).forEach((b, i) => { const x = at(i) * w, d = RS.list[i].day; b.style.left = x + "px"; b.style.top = arcY(at(i), h) + "px"; if (days.at(-1)?.d === d) days.at(-1).z = x; else days.push({ d, a: x, z: x }) })
   $$(".day", box).forEach(d => d.remove()); for (const { d, a, z } of days) box.append(el("span.day", { style: `left:${a - 34}px;width:${z - a + 68}px` }, d))
 }
-function centerPoint(soft) { const b = $(".pt[aria-selected=true]"), wrap = $(".timeline"); if (b) wrap.scrollTo({ left: b.offsetLeft - wrap.clientWidth / 2, behavior: soft && !REDUCED ? "smooth" : "instant" }) }
+function centerPoint(soft) { const b = $(".pt[aria-selected=true]"), wrap = $(".timeline"); const x = b && b.offsetLeft - wrap.clientWidth / 2; if (b) soft ? glide(wrap, x) : wrap.scrollLeft = x }
 function pickPoint(id) {
   const old = RS.id; if (old === id) return; RS.id = id
   $$(".pt").forEach(b => { const on = b.dataset.k === id; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1 })

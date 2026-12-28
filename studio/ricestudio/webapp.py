@@ -247,8 +247,27 @@ class Api:
         ids = {p.id: p.data.get("builtin") or p.id for p in core.list_presets()}
         slots = [{"time": datetime.strptime(x["time"], "%H:%M").strftime("%H:%M"), "preset": ids[x["preset"]]} for x in s["slots"]
                  if x["preset"] in ids]
-        core.save_schedule({"enabled": bool(s["enabled"]), "slots": sorted(slots, key=lambda x: x["time"])}, core.launcher_path())
-        return webdata.schedule()
+        due = core.save_schedule({"enabled": bool(s["enabled"]), "slots": sorted(slots, key=lambda x: x["time"])}, core.launcher_path())
+        p = core.preset_by_builtin_or_id(due) if due else None
+        return {"due": p.id if p and p.id != core.current_preset_id() else None}
+
+    @slow
+    def schedule_now(self):
+        """The change also counts for this moment: switch now. The service may be busy with an earlier choice, and
+        starting it then only waits for that one, so look again afterwards."""
+        if self._busy:
+            raise Problem("Another look is still being applied")
+        self._busy = True
+        try:
+            for _ in range(3):
+                core.start_scheduled(wait=True)
+                ref = core.scheduled_preset()
+                p = core.preset_by_builtin_or_id(ref) if ref else None
+                if not p or p.id == core.current_preset_id() or watch.outside():
+                    break
+        finally:
+            self._busy = False
+        return webdata.home()
 
     # -------------------------------------------------------- live wallpaper
     @slow
@@ -279,7 +298,7 @@ class Api:
     @slow
     def live_convert(self, path, name, cols, fps, seconds):
         old = {m["dir"] for m in live.media_library()}
-        live.convert(path, name or None, int(cols), int(fps), float(seconds), lambda m: self._win.push("convert", str(m)))
+        live.convert(path, name or None, int(cols) if cols else None, int(fps), float(seconds), lambda m: self._win.push("convert", str(m)))
         return dict(webdata.live_page(), made=next((m["dir"] for m in live.media_library() if m["dir"] not in old), ""))
 
     @slow
@@ -293,7 +312,10 @@ class Api:
     def live_frames(self, folder):
         """A converted animation, for the engine in the page."""
         m = next((m for m in live.media_library() if m["dir"] == folder), None)
-        return Path(m["anim"]).read_text() if m else None
+        if not m:
+            return None
+        live.refine(folder)
+        return Path(m["anim"]).read_text()
 
     # -------------------------------------------------------- fetch
     def _fetch_colors(self):

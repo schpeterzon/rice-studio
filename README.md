@@ -111,7 +111,7 @@ Fifteen scenes made of nothing but characters. None of them is a video. Every fr
 
 ### Your pictures move too
 
-*Turn into characters…* takes a picture, GIF or video and draws it in letters, in its own colours or as a green, amber, ice, monochrome or sunset terminal. It ripples under the pointer like the built-in scenes do. Ready-made ASCII videos work as well, for example the [ASCII Landscapes](https://macaroninoodle.itch.io/ascii-landscapes) pack.
+*Turn into characters…* takes a picture, GIF or video and draws it in letters, in its own colours or as a green, amber, ice, monochrome or sunset terminal. Make the characters smaller for a finer picture, or larger for a rougher one, whenever you like. It ripples under the pointer like the built-in scenes do. Ready-made ASCII videos work as well, for example the [ASCII Landscapes](https://macaroninoodle.itch.io/ascii-landscapes) pack.
 
 ```bash
 rice-studio live eye                 # any scene, or a video file
@@ -299,7 +299,7 @@ rice-studio live NAME               use a scene, a conversion or a video file
             --screen 2 --size 16 --fps 30 --auto 300 --audio --color amber
 rice-studio live off                back to the wallpaper you had
 rice-studio ascii convert FILE      turn a picture, GIF or video into characters
-            --name NAME --cols 200 --fps 12 --seconds 10 --play
+            --name NAME --fps 12 --seconds 10 --play
 
 rice-studio fetch apply             build the fastfetch logo and info lines
             --logo shape:orbit | text:WORD | image:PATH | distro | none

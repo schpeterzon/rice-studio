@@ -9,13 +9,13 @@ const degOf = h => 90 + h * 15, hOf = d => (((d - 90) / 15) % 24 + 24) % 24
 VIEW.schedule = v => {
   v.append(el("div.hero", {}, el("div.info"), el("div.picw", {}, el("div.dial", { "data-pic": true, tabindex: 0, role: "slider", "aria-label": "Time of day", "aria-valuemin": 0, "aria-valuemax": 24, "aria-valuenow": 0 }))))
   const d = $(".dial", v), at = e => { const a = boxOf(app); return [e.clientX - a.left, e.clientY - a.top] }, ang = e => { const [x, y] = at(e); return Math.atan2((y - SC.g.y) / SC.g.q, x - SC.g.x) * 180 / Math.PI }
-  let drag = null
+  let drag = null, moved = false
   d.addEventListener("pointerdown", e => {
     const [px, py] = at(e); drag = SC.on && SC.slots.find(s => { const [x, y] = onRing(SC.g.x, SC.g.y, SC.g.r, SC.g.r * SC.g.q, 0, degOf(s.h)); return Math.hypot(px - x, py - y) < 26 }) || "moon"
     d.setPointerCapture(e.pointerId); if (drag === "moon") scrub(hOf(ang(e)))
   })
-  d.addEventListener("pointermove", e => { if (!drag) return; const h = hOf(ang(e)); if (drag === "moon") scrub(h); else { drag.h = Math.round(h * 12) / 12 % 24; drag.moved = true; scheduleChanged() } })
-  const up = () => { if (drag === "moon") settle(); drag = null }; d.addEventListener("pointerup", up); d.addEventListener("pointercancel", up)
+  d.addEventListener("pointermove", e => { if (!drag) return; const h = hOf(ang(e)); if (drag === "moon") scrub(h); else { drag.h = Math.round(h * 12) / 12 % 24; moved = true; clearTimeout(SC.save); fillSchedule(); Stage.dirty = true } })
+  const up = () => { if (drag === "moon") settle(); else if (moved) scheduleChanged(); drag = null; moved = false }; d.addEventListener("pointerup", up); d.addEventListener("pointercancel", up)
   d.addEventListener("keydown", e => { const s = { ArrowRight: .25, ArrowUp: .25, ArrowLeft: -.25, ArrowDown: -.25 }[e.key]; if (s) { e.preventDefault(); scrub(((SC.at ?? nowH()) + s + 24) % 24); clearTimeout(SC.t); SC.t = setTimeout(settle, 1600) } })
 }
 ENTER.schedule = async () => {
@@ -28,11 +28,26 @@ LEAVE.schedule = () => { clearInterval(SC.clock); if (SC.save) saveSchedule() }
 RESIZE.schedule = () => fillSchedule()
 // times whose look was deleted are left out
 function takeSchedule(d) { SC.ready = true; SC.on = d.enabled; SC.slots = d.slots.filter(s => LOOKS[s.preset]).map(s => { const [h, m] = s.time.split(":").map(Number); return { h: h + m / 60, look: s.preset } }) }
-// every change is saved a moment later
-function scheduleChanged() { fillSchedule(); Stage.dirty = true; clearTimeout(SC.save); SC.save = setTimeout(saveSchedule, 700) }
+// every change is saved a moment later, and a dragged or typed time when it is final: the desktop follows
+function scheduleChanged() { fillSchedule(); Stage.dirty = true; saveSoon(700) }
+function saveSoon(ms) { clearTimeout(SC.save); SC.save = setTimeout(saveSchedule, ms) }
 async function saveSchedule() {
   clearTimeout(SC.save); SC.save = null
-  await ask("schedule_save", { enabled: SC.on && SC.slots.length > 0, slots: byTime().map(s => ({ time: hm(s.h), preset: s.look })) })
+  const r = await ask("schedule_save", { enabled: SC.on && SC.slots.length > 0, slots: byTime().map(s => ({ time: hm(s.h), preset: s.look })) })
+  if (LOOKS[r?.due]) switchNow(r.due)
+}
+// the change counts for this moment as well, so the desktop changes now and not only at the next time
+async function switchNow(k) {
+  SC.due = k; if (SC.turning) return; SC.turning = true
+  while (SC.due) {
+    if (S.busy) { await new Promise(r => setTimeout(r, 300)); continue }
+    const k = SC.due, name = LOOKS[k].name, wait = toast(`Switching to ${name}…`, null, null, true); SC.due = null; S.busy = k; S.step = ["Switching to it", "Your schedule has it on now"]
+    if (S.view === "looks") fillInfo()
+    const h = await ask("schedule_now"); S.busy = null; wait(); if (!h) { refresh(); continue }
+    S.usedId = h.used; await newHome(h); if (S.view === "schedule") fillSchedule(); if (SC.due === h.used) SC.due = null; if (SC.due) continue
+    toast(h.used === k ? `${name} is on now.` : h.outside ? `The schedule waits while ${h.outside.name} is in use.` : `${name} could not be switched on.`)
+  }
+  SC.turning = false
 }
 function scrub(h) { SC.at = h; Stage.dirty = true; words() }
 function settle() { const a = SC.at; if (a == null) return; let d = nowH() - a; if (d > 12) d -= 24; if (d < -12) d += 24; const t0 = performance.now(), hook = now => { const u = clamp((now - t0) / 900); SC.at = ((a + d * ease(u)) % 24 + 24) % 24; if (u >= 1) { SC.at = null; Stage.hooks.splice(Stage.hooks.indexOf(hook), 1) } words(); return true }; Stage.hooks.push(hook) }
@@ -59,7 +74,7 @@ function fillSchedule() {
     el("p.sub", "Panels, fonts and sounds stay as they are." + (S.used === OUT && SC.on ? " It waits while a look from another program is in use." : "")))
   $(".v-schedule .slots").inert = !SC.on; lastWords = ""; words(); app.dataset.sc = SC.on
 }
-function timePop(a, s) { popover(a, () => { const inp = el("input.inp", { type: "time", value: hm(s.h), "aria-label": "Time" }); inp.addEventListener("input", () => { const [h, m] = inp.value.split(":").map(Number); if (h >= 0) { s.h = h + m / 60; Stage.dirty = true; a.textContent = hm(s.h); lastWords = ""; words(); clearTimeout(SC.save); SC.save = setTimeout(saveSchedule, 700) } }); return el("div", { style: "padding:6px" }, inp) }, { w: 170 }) }
+function timePop(a, s) { popover(a, () => { const inp = el("input.inp", { type: "time", value: hm(s.h), "aria-label": "Time" }); inp.addEventListener("input", () => { const [h, m] = inp.value.split(":").map(Number); if (h >= 0) { s.h = h + m / 60; Stage.dirty = true; a.textContent = hm(s.h); lastWords = ""; words(); saveSoon(5000) } }); inp.addEventListener("keydown", e => e.key === "Enter" && closePop()); return el("div", { style: "padding:6px" }, inp) }, { w: 170, closed: () => { if (SC.save) scheduleChanged() } }) }
 STAGE.schedule = P => { const r = Math.min(P.w * .42, P.h * .40, P.w/2 - 60); SC.g = { x: P.x + P.w / 2, y: P.y + P.h / 2, r, q: .94 }; return { pic: { x: P.x + P.w / 2 - r * .5, y: P.y + P.h / 2 - r * .28, w: r, h: r * .5625, r: 40, a: 0 }, orbit: { cx: P.x + P.w / 2, cy: P.y + P.h / 2, rx: r, ry: r * .94, tilt: 0, a: 0 } } }
 function paintDay(c, a) {
   const g = SC.g; if (!g) return; const h = SC.at ?? nowH(), th = degOf(h) * Math.PI / 180, z = Math.sin((h - 6) / 12 * Math.PI), W = WORLDS[(SC.on && lookOf(lookAt(h)) || nowLook())?.world || "none"], night = clamp(.5 - z), R = g.r * .6 * (.9 + .1 * a), cell = Math.max(5, R / 21)

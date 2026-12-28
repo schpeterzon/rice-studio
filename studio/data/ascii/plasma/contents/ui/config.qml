@@ -33,8 +33,16 @@ Kirigami.FormLayout {
     QQC2.TextField {
         Kirigami.FormData.label: "Converted file (anim.js):"
         visible: page.cfg_Mode === "anim"
-        text: page.cfg_Anim
-        onTextEdited: page.cfg_Anim = text
+        text: page.cfg_Anim.split("#size=")[0]
+        onTextEdited: page.cfg_Anim = text + "#size=" + animSize.value
+    }
+    QQC2.SpinBox {
+        id: animSize
+        Kirigami.FormData.label: "Character size:"
+        visible: page.cfg_Mode === "anim"
+        from: 4; to: 40
+        value: parseInt(page.cfg_Anim.split("#size=")[1]) || 10
+        onValueModified: page.cfg_Anim = page.cfg_Anim.split("#size=")[0] + "#size=" + value
     }
     QQC2.ComboBox {
         Kirigami.FormData.label: "Colours:"

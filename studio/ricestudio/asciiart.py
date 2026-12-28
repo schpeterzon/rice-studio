@@ -14,6 +14,8 @@ from pathlib import Path
 
 CELL_ASPECT = 2.0          # a terminal/monospace cell is about twice as tall as it is wide
 RAMP = " .:-=+*#%@"
+MOST = 1600                # characters across: more than this can't be told apart on a screen
+ROOM = 3e6, 32e6           # bytes of colours to keep at most, for a still picture and for a moving one
 
 def _pil():
     try:
@@ -45,6 +47,22 @@ def probe(path):
     with Image.open(path) as im:
         return im.width, im.height, getattr(im, "n_frames", 1) > 1
 
+def _length(path):
+    """Seconds, or None when ffprobe can't tell."""
+    if not shutil.which("ffprobe"):
+        return None
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True, timeout=60)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return None
+
+def _detail(w, h, frames):
+    """How many characters across to keep of a w×h file: as many as fit, so the size can be chosen later."""
+    room = math.sqrt(ROOM[frames > 1] * CELL_ASPECT * w / (3 * h * frames))
+    return min(w, MOST, max(200, int(room)))
+
 def _frames_ffmpeg(src, cols, rows, fps, seconds, contrast, saturation, animated=True):
     vf = (f"fps={fps}," if animated else "") + f"scale={cols}:{rows}:flags=area,eq=contrast={contrast}:saturation={saturation}"
     cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-frames:v", str(max(1, int(fps * seconds))),
@@ -75,18 +93,25 @@ def _frames_pil(src, cols, rows, fps, seconds, contrast, saturation):
                 break
     return bytes(out), n
 
-def convert(src, dest_dir, name=None, cols=200, fps=12, seconds=10, contrast=1.15, saturation=1.2, log=print):
+def convert(src, dest_dir, name=None, cols=None, fps=12, seconds=10, contrast=1.15, saturation=1.2, view=None, log=print):
     """Convert an image/GIF/video into  dest_dir/anim.js  (+ info.json, thumb.png).
 
-    anim.js registers  window.RICE_ASCII[<id>] = {cols, rows, fps, frames, data}  where data is
+    cols: how many characters across to keep. None keeps as much detail as makes sense, and how large the
+    characters are is up to whoever shows it. view: how many to show across where no size is chosen.
+
+    anim.js registers  window.RICE_ASCII[<id>] = {cols, rows, fps, frames, view, data}  where data is
     base64(zlib(RGB bytes of every frame)). Loaded as a <script>, which works from file:// pages."""
     src = Path(src).expanduser().resolve()
     if not src.exists():
         raise FileNotFoundError(src)
     w, h, animated = probe(src)
-    cols = int(max(20, min(600, cols)))
-    rows = max(8, round(cols * h / w / CELL_ASPECT))
     fps = max(1, min(60, int(fps))) if animated else 1
+    if cols:
+        cols = int(max(20, min(600, cols)))
+        view = view or cols
+    else:
+        cols = max(20, _detail(w, h, math.ceil(fps * min(seconds, _length(src) or seconds)) if animated else 1))
+    rows = max(8, round(cols * h / w / CELL_ASPECT))
     log(f"Converting {src.name}: {w}×{h} → {cols}×{rows} characters" + (f", {fps} fps" if animated else ""))
     if shutil.which("ffmpeg"):
         data, n = _frames_ffmpeg(src, cols, rows, fps, seconds if animated else 1, contrast, saturation, animated)
@@ -95,10 +120,12 @@ def convert(src, dest_dir, name=None, cols=200, fps=12, seconds=10, contrast=1.1
     dest = Path(dest_dir)
     dest.mkdir(parents=True, exist_ok=True)
     key = re.sub(r"[^a-z0-9]+", "-", (name or src.stem).lower()).strip("-") or "media"
-    payload = {"cols": cols, "rows": rows, "fps": fps, "frames": n, "name": name or src.stem,
-               "data": base64.b64encode(zlib.compress(data, 9)).decode()}
-    (dest / "anim.js").write_text("(window.RICE_ASCII = window.RICE_ASCII || {})[" + json.dumps(key) + "] = "
-                                  + json.dumps(payload, separators=(",", ":")) + ";\n")
+    payload = {"cols": cols, "rows": rows, "fps": fps, "frames": n, "view": view or 320, "name": name or src.stem,
+               "data": base64.b64encode(zlib.compress(data, 9 if len(data) < 4e6 else 6)).decode()}
+    part = dest / "anim.js.part"      # a wallpaper may be reading the file that is there
+    part.write_text("(window.RICE_ASCII = window.RICE_ASCII || {})[" + json.dumps(key) + "] = "
+                    + json.dumps(payload, separators=(",", ":")) + ";\n")
+    part.replace(dest / "anim.js")
     info = {k: v for k, v in payload.items() if k != "data"}
     info.update(source=str(src), created=time.strftime("%Y-%m-%dT%H:%M:%S"), seconds=round(n / fps, 1))
     (dest / "info.json").write_text(json.dumps(info, indent=2))
@@ -111,6 +138,10 @@ def _thumb(frame, cols, rows, path):
     if not _pil():
         return
     from PIL import Image, ImageDraw
+    if cols > 200:
+        im = Image.frombytes("RGB", (cols, rows), frame)
+        cols, rows = 200, max(8, round(200 * rows / cols))
+        frame = im.resize((cols, rows), Image.BOX).tobytes()
     cw, ch = 4, 8
     im = Image.new("RGB", (cols * cw, rows * ch), (0, 0, 0))
     d = ImageDraw.Draw(im)

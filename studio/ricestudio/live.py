@@ -1,6 +1,6 @@
 """Live ASCII wallpapers for Plasma: the wallpaper plugin, the built-in scenes, converted pictures and
 videos (see asciiart.convert), and plain video files (for example a pack of ready-made ASCII videos)."""
-import hashlib, json, shutil, subprocess, tempfile
+import hashlib, json, os, shutil, subprocess, tempfile, threading, time
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -37,7 +37,7 @@ COLORS = {"source": "Original colours", "green": "Green terminal", "amber": "Amb
 
 
 def default_settings():
-    return {"size": 16, "fps": 30, "auto": 0, "audio": False, "color": "source", "last_video": ""}
+    return {"size": 16, "media_size": 10, "fps": 30, "auto": 0, "audio": False, "color": "source", "last_video": ""}
 
 def load_settings():
     s = default_settings()
@@ -97,6 +97,15 @@ def remove_plugin(log=print):
 
 
 # ------------------------------------------------------------ what to show
+# The size of a converted picture's characters is written behind its path, so looks and restore points keep
+# it, and a Plasma that is still running an older version of the plugin shows it too.
+SIZE = "#size="
+
+def split_anim(anim):
+    """("/…/anim.js", "#size=10") of a plugin setting; the second is empty when no size was chosen."""
+    path, mark, size = str(anim or "").partition(SIZE)
+    return path, mark + size
+
 def config_for(kind, value, s=None):
     """Plugin settings for a scene id, a converted anim.js path or a video path."""
     s = s or load_settings()
@@ -104,7 +113,7 @@ def config_for(kind, value, s=None):
         return {"Mode": "scene", "Scene": value, "FontSize": int(s["size"]), "AutoCycle": int(s["auto"]),
                 "Fps": int(s["fps"]), "Audio": bool(s["audio"])}
     if kind == "anim":
-        return {"Mode": "anim", "Anim": str(value), "Color": s["color"], "Fps": int(s["fps"]), "Audio": bool(s["audio"])}
+        return {"Mode": "anim", "Anim": f"{split_anim(value)[0]}{SIZE}{max(4, min(40, int(s['media_size'])))}", "Color": s["color"], "Fps": int(s["fps"]), "Audio": bool(s["audio"])}
     if kind == "video":
         return {"Mode": "video", "Video": str(value)}
     raise ValueError(kind)
@@ -118,6 +127,8 @@ def set_wallpaper(cfg, screen=None, log=print, restore_point=True):
     from . import watch
     if not plugin_installed() or not plugin_current():
         install_plugin(log)
+    if cfg["Mode"] == "anim" and SIZE in cfg["Anim"]:
+        refine(Path(cfg["Anim"]).parent, log)
     with watch.applying(log):
         _set_wallpaper(cfg, screen, log, restore_point)
 
@@ -170,7 +181,41 @@ def media_library():
             items.append(info)
     return items
 
-def convert(src, name=None, cols=200, fps=12, seconds=10, log=print):
+def lost(info):
+    """An older conversion that only has the characters it was made with, and can't be made again."""
+    if info.get("view"):
+        return False
+    try:
+        made = time.mktime(time.strptime(info["created"], "%Y-%m-%dT%H:%M:%S"))
+        return os.stat(info["source"]).st_mtime > made + 1
+    except (OSError, KeyError, ValueError):
+        return True
+
+_refining = threading.Lock()
+
+def refine(folder, log=print):
+    """Conversions used to hold only as much detail as was asked for. Make such a one again from its file, so
+    its characters can be any size. Where no size is chosen it looks the way it did."""
+    folder = Path(folder)
+    with _refining:      # the preview and "Use as wallpaper" may both ask for it
+        _refine(folder, log)
+
+def _refine(folder, log):
+    try:
+        info = json.loads((folder / "info.json").read_text())
+        if info.get("view") or lost(info):
+            return
+        if plugin_installed() and not plugin_current():
+            install_plugin(log)      # the older engine would draw every bit of the new detail
+        was = folder.stat()
+        new = asciiart.convert(info["source"], folder, name=info.get("name"), fps=info["fps"],
+                               seconds=(info["frames"] + .5) / info["fps"], view=info["cols"], log=log)
+        (folder / "info.json").write_text(json.dumps(dict(new, created=info["created"]), indent=2))
+        os.utime(folder, ns=(was.st_atime_ns, was.st_mtime_ns))      # its place in the list
+    except Exception as e:
+        log(f"{folder.name} stays as it is: {e}")
+
+def convert(src, name=None, cols=None, fps=12, seconds=10, log=print):
     base = core.slug(name or Path(src).stem) or "media"
     dest, n = MEDIA / base, 2
     while dest.exists():

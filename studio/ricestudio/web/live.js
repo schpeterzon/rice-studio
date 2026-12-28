@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------- live wallpaper: the moving scenes, and your own pictures and videos
 // what is picked: S.scene is a scene's key, the folder of a converted picture, or the path of a video
-const LV = { s: { size: 16, fps: 30, auto: 0, audio: false, color: "source" }, now: {}, media: [], screen: null, thumbs: {}, data: {}, changed: false }
+const LV = { s: { size: 16, media_size: 10, fps: 30, auto: 0, audio: false, color: "source" }, now: {}, media: [], screen: null, thumbs: {}, data: {}, changed: false }
 const AUTO = [[0, "Never"], [60, "Every minute"], [300, "Every 5 minutes"], [900, "Every 15 minutes"]], TINTED = [["source", "Original"], ["green", "Green terminal"], ["amber", "Amber"], ["ice", "Ice blue"], ["mono", "Black and white"], ["sunset", "Sunset"]]
 const isScene = k => S.scenes.some(s => s[0] === k), mediaOf = k => LV.media.find(m => m.id === k), baseName = p => p.split("/").pop().replace(/\.[^.]+$/, "")
 function sceneInfo(k) {
@@ -18,13 +18,17 @@ ENTER.live = async instant => {
   showScene(instant); thumbs(); const first = !LV.ready, d = await ask("live"); if (!d) return
   takeLive(d); LV.ready = true; const k = Object.values(LV.now)[0]; if (first && k && S.view === "live") return pickScene(k, true)
   if (!isScene(S.scene) && !mediaOf(S.scene) && !videos().includes(S.scene)) return pickScene(S.scenes[0][0])
-  fillScenes(); fillLive(); LV.eng?.size(LV.s.size); Stage.moon = onDesktop(S.scene) ? 42 : null
+  fillScenes(); fillLive(); LV.eng?.size(LV.s.size); LV.eng?.charSize(mediaSize()); Stage.moon = onDesktop(S.scene) ? 42 : null
 }
 LEAVE.live = () => { Stage.live = null; Stage.unfreeze(); clearTimeout(LV.save); if (LV.save) saveLive() }
 RESIZE.live = () => fillLive()
+CARDS.live = () => fillScenes()
 function takeLive(d) { LV.s = d.settings; LV.now = d.now; LV.media = d.media; LV.screens = d.screens; if (LV.screen != null && !d.screens.some(s => s.i === LV.screen)) LV.screen = null }
 function setLive(k, v) { LV.s[k] = v; clearTimeout(LV.save); LV.save = setTimeout(saveLive, 500); if (onDesktop(S.scene) && !LV.changed) { LV.changed = true; fillActs() } }
 function saveLive() { LV.save = null; ask("live_settings", LV.s) }
+
+// your own pictures are shown at the size their characters have on the screen: the picture here is 720 high
+function mediaSize(v = LV.s.media_size) { const q = LV.screens || S.screens, s = q.find(s => s.i === LV.screen) || q.find(s => s.i === 0) || q[0]; return v * 720 / (s?.h || 1080) }
 
 // ---- the row of scenes
 function sceneCard(k, name, cv, sub) { const on = onDesktop(k); return el("button.card", { role: "option", "aria-selected": S.scene === k, "data-k": k, onclick: () => pickScene(k) }, el("span.th", {}, cv), el("span.cap", {}, on && el("i.moon"), el("span", {}, el("b", name), (on || sub) && el("small", on ? "On your desktop" : sub)))) }
@@ -40,6 +44,7 @@ function fillScenes() {
     ...videos().map(k => sceneCard(k, baseName(k), videoThumb(), "Video")), ...LV.media.map(m => sceneCard(m.id, m.name, mediaThumb(m), "Yours")),
     ...S.scenes.map(([k, n]) => sceneCard(k, n, sceneThumb(k))))
   row.scrollLeft = left
+  if (fillScenes.sel !== S.scene) requestAnimationFrame(() => { if (row.clientWidth) { fillScenes.sel = S.scene; $("[aria-selected=true]", row)?.scrollIntoView({ block: "nearest", inline: "nearest" }) } })
 }
 let thumbing = false
 function thumbs() {
@@ -53,6 +58,7 @@ function fillLive() {
   const list = (a, v) => a.some(q => q[0] === v) ? a : [...a, [v, `Every ${Math.round(v / 60)} minutes`]]
   $(".v-live .info").replaceChildren(el("div.words", {}, nameCanvas(name, wide ? 350 : 300, wide ? 104 : 76), el("p.about", about)), el("div.set", {},
     kind === "scene" && field("Character size", slider(s.size, 8, 40, 1, x => { LV.eng?.size(x); setLive("size", x) }, { fmt: x => x + " px", w: 132, label: "Character size" })),
+    kind === "anim" && field("Character size", slider(s.media_size, 4, 40, 1, x => { LV.eng?.charSize(mediaSize(x)); setLive("media_size", x) }, { fmt: x => x + " px", w: 132, label: "Character size" }), mediaOf(k).lost && "No finer detail without the original file"),
     kind === "anim" && field("Colours", select(TINTED, s.color, x => { LV.eng?.tint(x); setLive("color", x) }, { label: "Colours" })),
     kind === "scene" && field("Change scene", select(list(AUTO, s.auto), s.auto, x => setLive("auto", x), { label: "Change scene" })),
     kind !== "video" && field("Frame rate", slider(s.fps, 10, 60, 5, x => setLive("fps", x), { fmt: x => x + " fps", w: 132, label: "Frame rate" })),
@@ -98,13 +104,13 @@ function sceneTint() { const m = midCv.getContext("2d"), g = tinyCv.getContext("
 async function mediaData(k) {
   if (LV.data[k]) return LV.data[k]
   const t = await ask("live_frames", k); if (!t) return null
-  const a = JSON.parse(t.slice(t.indexOf("] = ") + 4, t.lastIndexOf(";"))); for (const q of Object.keys(LV.data).slice(0, -2)) delete LV.data[q]
+  const a = JSON.parse(t.slice(t.indexOf("] = ") + 4, t.lastIndexOf(";"))); for (const q of Object.keys(LV.data).slice(0, -1)) delete LV.data[q]
   return LV.data[k] = a
 }
 function showScene(instant) {
   const k = S.scene, { kind } = sceneInfo(k), L = nowLook(), ratio = clamp((S.screens.find(s => s.i === 0) || S.screens[0])?.ratio || 16 / 9, 1, 3.6), W = Math.round(720 * ratio)
   if (!LV.eng || LV.cv.width !== W) { LV.cv = canvas(W, 720); LV.eng = AsciiEngine(LV.cv, { w: W, h: 720, size: LV.s.size }) }
-  const e = LV.eng; e.size(LV.s.size); e.tint(LV.s.color); LV.tint = null; setRatio(ratio); Stage.live = null
+  const e = LV.eng; e.size(LV.s.size); e.charSize(mediaSize()); e.tint(LV.s.color); LV.tint = null; setRatio(ratio); Stage.live = null
   if (kind === "scene") { e.set(k); const t = performance.now(); for (let i = 6; i > 0; i--) e.frame(t - i * 40) }
   else playSign(LV.cv.getContext("2d"), W, 720)
   if (kind === "anim") { const c = LV.cv.getContext("2d"), m = mediaOf(k), im = IMG["s:" + m.thumb]; c.fillStyle = "#04050a"; c.fillRect(0, 0, W, 720); if (im) cover(c, im, 0, 0, W, 720) }
@@ -130,16 +136,16 @@ function ownDialog() {
   }, { w: Math.min(560, app.clientWidth - 32) })
 }
 async function convertDialog(f) {
-  const moving = /\.(gif|mp4|webm|mkv|mov|avi|m4v)$/i.test(f.name), o = { cols: 200, fps: 12, seconds: 10 }, still = !/\.(mp4|webm|mkv|mov|avi|m4v)$/i.test(f.name); if (still && f.pic) await loadSmall(f.pic, 960)
+  const moving = /\.(gif|mp4|webm|mkv|mov|avi|m4v)$/i.test(f.name), o = { fps: 12, seconds: 10 }, still = !/\.(mp4|webm|mkv|mov|avi|m4v)$/i.test(f.name); if (still && f.pic) await loadSmall(f.pic, 960)
   dialog(shut => {
     const w = Math.min(480, app.clientWidth - 88), h = w * 9 / 16, im = still && IMG["s:" + f.pic], box = im && el("div.own", {}, asciiPic(im, w, h, LV.s.color)), inp = el("input.inp", { value: baseName(f.name), placeholder: "Name", "aria-label": "Name", maxlength: 40 }), num = (k, a, b, st, fmt, label) => slider(o[k], a, b, st, v => o[k] = v, { fmt, w: 150, label })
     const go = async () => {
       const name = inp.value.trim() || baseName(f.name); shut(); const wait = toast(moving ? "Converting… A long video takes a moment." : "Converting…", null, null, true)
-      const d = await ask("live_convert", f.path, name, o.cols, o.fps, o.seconds); wait(); if (!d) return
+      const d = await ask("live_convert", f.path, name, null, o.fps, o.seconds); wait(); if (!d) return
       takeLive(d); toast(`${name} is ready.`); if (S.view === "live" && mediaOf(d.made)) pickScene(d.made, true); else if (S.view === "live") fillScenes()
     }
     return [box, el("h2", "Turn it into characters"), inp, el("div", { style: "margin-top:14px" }, field("Colours", select(TINTED, LV.s.color, v => { setLive("color", v); if (im) box.replaceChildren(asciiPic(im, w, h, v)) }, { label: "Colours" })),
-      field("Detail", num("cols", 40, 480, 20, v => v + " wide", "Characters across")), moving && field("Frame rate", num("fps", 1, 30, 1, v => v + " fps", "Frame rate")), moving && field("Length", num("seconds", 1, 60, 1, v => v + " s", "Length in seconds"), "A longer one takes more memory")),
+      moving && field("Frame rate", num("fps", 1, 30, 1, v => v + " fps", "Frame rate")), moving && field("Length", num("seconds", 1, 60, 1, v => v + " s", "Length in seconds"), "A longer one keeps less detail")),
       el("div.acts", {}, btn("Cancel", shut), btn("Convert", go, { cls: "hot" }))]
   }, { w: Math.min(536, app.clientWidth - 32) })
 }

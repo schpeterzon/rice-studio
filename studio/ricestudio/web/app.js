@@ -6,7 +6,7 @@ const btn = (label, on, { cls = "", ic, title } = {}) => el("button.btn" + (cls 
 // what the page knows: the open view, the selected and the used look, and what Rice Studio said about the desktop
 const S = { view: "looks", sel: null, used: null, size: "wide", parts: {}, busy: null, since: "", outside: null, update: null, osIcon: "\uf31a" }
 let order = [], app, views = {}
-const STAGE = {}, ENTER = {}, LEAVE = {}, VIEW = {}, RESIZE = {}
+const STAGE = {}, ENTER = {}, LEAVE = {}, VIEW = {}, RESIZE = {}, CARDS = {}   // CARDS: fills the row of cards again
 const boxOf = n => n.getBoundingClientRect()
 // a planet as an element; the moon shows which one is in use
 function planet(world, R, { moon = null, noring, pad = 1.75 } = {}) { const s = Math.round(R * pad * 2), cv = el("canvas"), c = fit(cv, s, s); drawPlanet(c, s / 2, s / 2, R, { ...WORLDS[world], halo: 0, moon, moonColor: "#ff6b4a", noring, cell: R < 14 ? R * .27 : undefined }); return cv }
@@ -37,7 +37,7 @@ function build(root) {
     el("button.rb", { title: "Minimise", onclick: () => rice.call("win", "min") }, ico("min", 18)), max,
     el("button.rb", { title: "Close", onclick: () => rice.call("win", "close") }, ico("close", 18))))
   Stage.init($("#stage")); drawRail()
-  for (const k of [...NAV.map(n => n[0]), "edit"]) if (VIEW[k]) { const v = el("section.view.v-" + k); views[k] = v; main.append(v); VIEW[k](v) }
+  for (const k of [...NAV.map(n => n[0]), "edit"]) if (VIEW[k]) { const v = el("section.view.v-" + k, { "data-view": k }); views[k] = v; main.append(v); VIEW[k](v) }
   shelfControls(root); new ResizeObserver(() => relayout(true)).observe(app); relayout(true); go(S.view, true)
   // words or a list that grow or shrink leave the picture more or less room
   const room = new ResizeObserver(es => { const v = views[S.view], p = aim.at; if (!v || !es.some(e => v.contains(e.target))) return; const o = boxOf(app), b = boxOf($("[data-pic]", v)); if (!p || [b.width - p.w, b.height - p.h, b.left - o.left - p.x, b.top - o.top - p.y].some(d => Math.abs(d) > 1)) aim() })
@@ -46,6 +46,10 @@ function build(root) {
   const empty = e => e.button === 0 && e.clientY < 56 && !popped && !dialog.shut && !e.target.closest("button,input,a,.pop,.dlg,.card,.rail nav")
   app.addEventListener("mousedown", e => { if (empty(e) && e.detail === 1) rice.call("win", "move") })
   app.addEventListener("dblclick", e => { if (empty(e)) rice.call("win", "max") })
+  // words are only selected in fields and in commands to copy; a click anywhere else lets go of them
+  const words = n => (n.nodeType === 3 ? n.parentElement : n)?.closest?.("input,textarea,code")
+  for (const t of ["selectstart", "dragstart"]) document.addEventListener(t, e => { if (!words(e.target)) e.preventDefault() })
+  document.addEventListener("pointerdown", e => { const s = getSelection(); if (s && !s.isCollapsed && !words(e.target)) s.removeAllRanges() })
 }
 function drawRail() {
   if (S.view === "edit") return drawEditRail()
@@ -65,23 +69,52 @@ function inUse() {
 function relayout(instant) { const w = app.clientWidth, h = app.clientHeight; if (!w) return; const os = S.size; S.size = w >= 1100 ? "wide" : w >= 620 ? "mid" : "small"; app.dataset.size = S.size; Stage.W = w; Stage.H = h; if (os !== S.size) for (const k in RESIZE) RESIZE[k](); aim(instant); moonNav(); if (S.view === "restore") { layPoints(); centerPoint() } else $(".row [aria-selected=true]", views[S.view])?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }) }
 // the stage follows the empty box each view reserves for it
 function aim(instant) {
+  if (S.all) return   // all cards are shown instead of the picture
   const v = views[S.view], b = v && $("[data-pic]", v); if (!b) return; const a = boxOf(app), r = boxOf(b), P = { x: r.left - a.left, y: r.top - a.top, w: r.width, h: r.height, r: 14, a: 1 }; aim.at = P
   const O = (STAGE[S.view] || stdOrbit)(P); const old = Stage.to || Stage.pic; Stage.place(O.pic || P, O.orbit, instant); if (!old || Math.abs(old.w - P.w) > 1 || Math.abs(old.h - P.h) > 1) Stage.render()
 }
 const stdOrbit = P => ({ orbit: { cx: P.x + P.w / 2, cy: P.y + P.h * .55, rx: P.w * .5 + Math.min(58, P.w * .08), ry: P.h * .45, tilt: 9, a: 1 } })
-function go(k, instant) { if (S.view === k && !instant) return; const was = S.view; if (!instant) LEAVE[was]?.(); S.view = k; Stage.only(null); Stage.unsaved = false; for (const n in views) { views[n].classList.toggle("on", n === k); views[n].inert = n !== k } $$(".nav button").forEach(b => b.setAttribute("aria-current", b.dataset.k === (k === "edit" ? ED.sec : k))); moonNav(); if (k === "looks") fillInfo(); drawRail(); ENTER[k]?.(instant); aim(instant) }
-// the row of cards: arrow buttons, and arrow keys that move the selection
+function go(k, instant) { showAll(null); if (S.view === k && !instant) return; const was = S.view; if (!instant) LEAVE[was]?.(); S.view = k; Stage.only(null); Stage.unsaved = false; for (const n in views) { views[n].classList.toggle("on", n === k); views[n].inert = n !== k } $$(".nav button").forEach(b => b.setAttribute("aria-current", b.dataset.k === (k === "edit" ? ED.sec : k))); moonNav(); if (k === "looks") fillInfo(); drawRail(); ENTER[k]?.(instant); aim(instant) }
+// scrolls softly; a second turn of the wheel adds to the first. Whoever takes the scrollbar meanwhile has it.
+function glide(n, to) {
+  to = clamp(to, 0, Math.max(0, n.scrollWidth - n.clientWidth)); if (REDUCED) { n.scrollLeft = to; return }
+  if (n.glide) { n.glide.to = to; return }
+  const g = n.glide = { to, at: n.scrollLeft, set: n.scrollLeft, t: performance.now() }
+  const step = now => {
+    if (Math.abs(n.scrollLeft - g.set) > 2) { n.glide = null; return }
+    const d = g.to - g.at, end = Math.abs(d) < .6; g.at = end ? g.to : g.at + d * (1 - Math.exp(-Math.max(0, now - g.t) / 70)); g.t = now
+    n.scrollLeft = g.at; g.set = n.scrollLeft; if (end) n.glide = null; else requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
+}
+// the mouse wheel moves a row sideways
+const wheelRow = n => n.addEventListener("wheel", e => { if (e.deltaX || S.all || n.scrollWidth - n.clientWidth < 2) return; e.preventDefault(); glide(n, (n.glide ? n.glide.to : n.scrollLeft) + e.deltaY * (e.deltaMode ? 40 : 1)) }, { passive: false })
+// every card at once, in the place of the picture; null: back to the row
+function showAll(shelf) {
+  if (!shelf && !S.all) return
+  const was = S.all; was?.parentElement.classList.remove("all"); S.all = shelf; shelf?.parentElement.classList.add("all"); app.toggleAttribute("data-all", !!shelf)
+  // WebKitGTK empties the canvases when the cards are laid out anew, so they are drawn again
+  for (const s of [was, shelf]) if (s) { CARDS[s.closest(".view").dataset.view]?.(); s.fresh(); requestAnimationFrame(() => $(".row [aria-selected=true]", s)?.scrollIntoView({ block: "nearest", inline: "nearest" })) }
+  if (!shelf) { aim(true); Stage.dirty = true }
+}
+// the row of cards: a scrollbar, arrow buttons, arrow keys that move the selection, and a button that shows all of them
 function shelfControls(root) {
   for (const shelf of $$(".shelf", root)) {
-    const row = $(".row", shelf), head = $(".shead", shelf), pair = el("div.paging")
-    for (const [dir, label] of [[-1, "Previous"], [1, "Next"]]) pair.append(btn("", () => row.scrollBy({ left: dir * (row.clientWidth - 68), behavior: REDUCED ? "instant" : "smooth" }), { ic: "back", cls: "s round plain", title: label }))
-    head.append(pair)
-    const update = () => { const end = row.scrollWidth - row.clientWidth; pair.hidden = end <= 1; pair.firstChild.disabled = row.scrollLeft < 1; pair.lastChild.disabled = row.scrollLeft >= end - 1 }
-    row.addEventListener("scroll", update); new ResizeObserver(update).observe(row); new MutationObserver(update).observe(row, { childList: true })
-    row.addEventListener("wheel", e => { if (!e.deltaX && row.scrollWidth > row.clientWidth) { e.preventDefault(); row.scrollLeft += e.deltaY } }, { passive: false })
+    const row = $(".row", shelf), head = $(".shead", shelf), pair = el("div.paging"), all = btn("Show all", () => showAll(S.all ? null : shelf), { cls: "s plain allb", ic: "grid" })
+    for (const [dir, label] of [[-1, "Previous"], [1, "Next"]]) pair.append(btn("", () => glide(row, (row.glide ? row.glide.to : row.scrollLeft) + dir * (row.clientWidth - 68)), { ic: "back", cls: "s round plain", title: label }))
+    head.append(all, pair)
+    const update = shelf.fresh = () => {
+      const open = S.all === shelf, end = row.scrollWidth - row.clientWidth, n = $$(".card:not(.add)", row).length, words = open ? "Show less" : `Show all ${n}`
+      pair.hidden = open || end <= 1; all.hidden = !open && end <= 1; all.lastChild.textContent = words; all.title = words
+      pair.firstChild.disabled = row.scrollLeft < 1; pair.lastChild.disabled = row.scrollLeft >= end - 1
+    }
+    row.addEventListener("scroll", update); new ResizeObserver(update).observe(row); new MutationObserver(update).observe(row, { childList: true }); wheelRow(row)
+    // a card that is picked among all of them is shown large
+    row.addEventListener("click", e => { if (S.all && e.target.closest(".card")) showAll(null) })
     row.addEventListener("keydown", e => {
-      const next = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (!next) return
-      e.preventDefault(); next.focus({ preventScroll: true }); next.scrollIntoView({ block: "nearest", inline: "nearest" }); if (!next.classList.contains("add")) next.click()
+      const step = { ArrowLeft: -1, ArrowRight: 1, ...(S.all && { ArrowUp: -1, ArrowDown: 1 }) }[e.key], list = [...row.children], at = list.indexOf(e.target); if (!step || at < 0) return
+      const across = e.key === "ArrowUp" || e.key === "ArrowDown" ? list.filter(c => c.offsetTop === list[0].offsetTop).length : 1, next = list[at + step * across]; e.preventDefault(); if (!next) return
+      next.focus({ preventScroll: true }); next.scrollIntoView({ block: "nearest", inline: "nearest" }); if (!S.all && !next.classList.contains("add")) next.click()
     })
   }
 }

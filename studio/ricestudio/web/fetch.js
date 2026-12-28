@@ -99,6 +99,7 @@ async function fillGallery(top) {
   }))
   row.scrollLeft = top ? 0 : x; if (top) $("[aria-selected=true]", row)?.scrollIntoView({ block: "nearest", inline: "center" })
 }
+CARDS.fetch = () => fillGallery()
 const markGallery = () => $$(".v-fetch .row .card").forEach(c => c.setAttribute("aria-selected", c.dataset.k === FT.marks[markOf[FT.tab]]))
 
 // ---- the settings; Customize shows the same ones for a look's own fetch

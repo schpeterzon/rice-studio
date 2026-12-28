@@ -9,6 +9,7 @@ VIEW.looks = v => {
 }
 ENTER.looks = instant => { if (S.sel) showLook(S.sel, null, instant) }
 RESIZE.looks = () => fillInfo()
+CARDS.looks = () => fillShelf()
 
 // ---- what webdata.home() says becomes the state of the page
 function takeHome(h, sel) {
@@ -79,7 +80,7 @@ function pick(k, at) {
   showLook(k, at)
   const card = $(".v-looks .card[aria-selected=true]"); if (!card) return
   const row = card.parentElement, b = boxOf(card), r = boxOf(row)
-  if (b.left < r.left + 4 || b.right > r.right - 4) row.scrollBy({ left: b.left - r.left - 5, behavior: "smooth" })
+  if (b.left < r.left + 4 || b.right > r.right - 4) glide(row, row.scrollLeft + b.left - r.left - 5)
 }
 function showLook(k, at, instant) {
   const L = LOOKS[k]; if (!L) return
