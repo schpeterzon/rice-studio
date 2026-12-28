@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import app_ascii, core, details, fetch, lightdark, looks, palettes, render, skin, update, watch
+from . import app_ascii, core, details, fetch, lightdark, looks, palettes, render, skin, update, watch, webapp
 
 APP_ID = "dev.rice.Studio"
 
@@ -1227,6 +1227,11 @@ class Window(Adw.ApplicationWindow):
         self.look_banner = Adw.Banner(title="", use_markup=False, button_label="Choose…")
         self.look_banner.connect("button-clicked", lambda *_: self.ask_look())
         tv.add_top_bar(self.look_banner)
+        if webapp.WebKit is None and webapp.install_hint():
+            cmd = webapp.install_hint()
+            web = Adw.Banner(title=f"Rice Studio has a new window. It needs WebKitGTK: {cmd}", use_markup=False, button_label="Copy command", revealed=True)
+            web.connect("button-clicked", lambda *_: (self.get_clipboard().set(cmd), self.toast("Copied. Run it in a terminal, then open Rice Studio again.")))
+            tv.add_top_bar(web)
         self.editor = self.corners = self.shown = None
         self.connect("notify::is-active", lambda *_: self.is_active() and (self.check_corners(), self.check_look()))
         tv.set_content(self.stack)
@@ -1805,7 +1810,9 @@ class App(Adw.Application):
 
     def do_activate(self):
         win = self.props.active_window
-        if not win:
+        if not win and webapp.available():
+            win = webapp.Window(self)
+        elif not win:       # without WebKitGTK: the plain GTK window
             # Adwaita has every symbolic icon this app uses; some KDE/GTK themes do not
             Gtk.Settings.get_default().set_property("gtk-icon-theme-name", "Adwaita")
             prov = Gtk.CssProvider()

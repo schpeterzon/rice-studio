@@ -1,0 +1,14 @@
+// one set of line icons, 20 px, round ends, each with a dot from the app icon
+const ICON = {
+  looks: '<circle cx="10" cy="10" r="4.2"/><path d="M4.6 7.2C2.8 6.9 1.9 7.2 1.8 7.9c-.3 1.4 3.2 3.700 7.800 4.900s8.500 1 8.700-.400c.1-.600-.700-1.500-2.200-2.400"/>',
+  live: '<path d="M2 12.500c1.800 0 1.800-5 4-5s2.200 7 4.300 7 2.100-9 4.200-9c1.800 0 1.600 4 3.500 4"/>',
+  fetch: '<path d="M3 5.500 7.500 10 3 14.500M10.500 14.500H17"/>',
+  schedule: '<circle cx="10" cy="10" r="7.200"/><path d="M10 5.800V10l2.900 2"/>',
+  restore: '<path d="M3.200 10a6.900 6.900 0 1 0 2.200-5M3 3.200v3.600h3.600"/>',
+  wallpaper: '<rect x="2.500" y="3.500" width="15" height="13" rx="2.500"/><path d="m3 14 4-4 3 3 3.500-4 4 4.500"/>', look: '<circle cx="10" cy="10" r="7.200"/><path d="M10 2.800a7.200 7.200 0 0 1 0 14.400z" fill="currentColor" stroke="none"/>',
+  terminal: '<rect x="2.200" y="3.500" width="15.600" height="13" rx="2.500"/><path d="m5.800 8 2.200 2-2.200 2M10.500 12.200h3.500"/>', prompt: '<path d="m5 5 5 5-5 5"/><path d="M12.500 5v10" stroke-width="2.400"/>',
+  panels: '<rect x="2.500" y="3.500" width="15" height="13" rx="2.500"/><path d="M5.500 13.500h9" stroke-width="2.200"/>', plus: '<path d="M10 4v12M4 10h12"/>', save: '<path d="M10 3v9.500M6.200 9 10 12.700 13.800 9M3.500 16.500h13"/>',
+  more: '<g fill="currentColor" stroke="none"><circle cx="4.500" cy="10" r="1.500"/><circle cx="10" cy="10" r="1.500"/><circle cx="15.500" cy="10" r="1.500"/></g>', down: '<path d="m6 8 4 4 4-4"/>', back: '<path d="m12 5-5 5 5 5"/>', next: '<path d="m8 5 5 5-5 5"/>', check: '<path d="m4.500 10.500 3.700 3.700 7.300-8"/>',
+  star: '<path d="m10 2.800 2.200 4.600 5 .7-3.600 3.500.9 5-4.500-2.400-4.500 2.400.9-5L2.800 8.100l5-.7z"/>', trash: '<path d="M3.500 5.500h13M8 5V3.500h4V5M5.500 5.500l.7 11h7.600l.7-11"/>', close: '<path d="m5.500 5.500 9 9M14.500 5.500l-9 9"/>', min: '<path d="M5 10.500h10"/>', max: '<rect x="5.500" y="5.500" width="9" height="9" rx="1.500"/>', menu: '<path d="M3.500 6h13M3.500 10h13M3.500 14h13"/>', replay: '<path d="M4 10a6 6 0 1 1 1.900 4.400M3.800 15.500v-3.400h3.400"/>', open: '<path d="M8 4H4v12h12v-4M11 4h5v5M16 4l-7 7"/>', copy: '<rect x="7" y="7" width="9.500" height="9.500" rx="2"/><path d="M13 7V5.500A2 2 0 0 0 11 3.500H5.500a2 2 0 0 0-2 2V11a2 2 0 0 0 2 2H7"/>', edit: '<path d="m4 16 .8-3.300L13 4.500l2.500 2.500-8.200 8.200z"/>', folder: '<path d="M2.500 5.500a1.500 1.500 0 0 1 1.500-1.500h3.500l2 2H16a1.500 1.500 0 0 1 1.500 1.500v7A1.500 1.500 0 0 1 16 16H4a1.500 1.500 0 0 1-1.500-1.500z"/>', sound: '<path d="M4 8v4M7.500 5.500v9M11 3.500v13M14.500 7v6" />', up: '<path d="M10 16V5M5.500 9 10 4.500 14.500 9"/>',
+}
+const icon = (n, s = 20) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`

@@ -560,7 +560,10 @@ def wallpaper_name(choice, preset_dir=None):
         return f"Live ASCII · {what}"
     if choice.startswith("plugin:"):
         return plugin_name("wallpapers", json.loads(choice[len("plugin:"):])["plugin"], preset_dir)
-    return {i["id"]: i["name"] for i in wallpaper_library()}.get(choice) or Path(choice.replace("file:", "")).name
+    items, f = wallpaper_library(), Path(choice.replace("file:", ""))
+    # the file of a wallpaper in the library: a restore point knows it by that
+    same = {i["name"] for i in items if str(f) in (i["std"], i["wide"])} or {i["name"] for i in items if f.name in (Path(i["std"]).name, Path(i["wide"]).name)}
+    return {i["id"]: i["name"] for i in items}.get(choice) or (same.pop() if len(same) == 1 else f.name)
 
 def _lock_type():
     return kread("kscreenlockerrc", ["Greeter"], "WallpaperPlugin", "org.kde.image")
@@ -1361,6 +1364,7 @@ def _reload_kitty():
 # every window, with or without a title bar.
 CORNERS_ID = "kwin4_effect_shapecorners"
 CORNERS_URL = "https://github.com/matinlotfali/KDE-Rounded-Corners"
+PROJECT_URL = "https://github.com/schpeterzon/rice-studio"
 COPR_REPO = ("https://copr.fedorainfracloud.org/coprs/matinlotfali/KDE-Rounded-Corners/repo/"
              "fedora-$(rpm -E %fedora)/matinlotfali-KDE-Rounded-Corners-fedora-$(rpm -E %fedora).repo")
 
@@ -1706,7 +1710,8 @@ def _apply(preset, parts, log, restore_point):
     parts -= missing_parts(preset, look)
     if restore_point:
         log("Saving a restore point first…")
-        point = make_restore_point(f"Before applying {preset.name}")
+        back = preset.path.parent == BACKUPS
+        point = make_restore_point("Before going back to a restore point" if back else f"Before applying {preset.name}")
     errors = []
     d = preset.data["desktop"]
     if parts & {"theme", "layout", "system"}:
@@ -1738,13 +1743,16 @@ def _apply(preset, parts, log, restore_point):
              ("system", True, lambda: change and change[0].last(log)),
              ("system", parts & {"system", "layout", "terminal"}, lambda: details.sync_effects(log)),
              ("system", True, lambda: watch.after_apply(preset, parts, known, point))]
-    for part, on, fn in steps:
-        if on:
-            try:
-                fn()
-            except Exception as e:
-                errors.append(f"{PARTS[part][0]}: {e}")
-                log(f"Problem with {PARTS[part][0].lower()}: {e}")
+    steps = [(part, fn) for part, on, fn in steps if on]
+    tell = getattr(log, "step", None)       # a window that shows how far it is
+    for i, (part, fn) in enumerate(steps):
+        if tell:
+            tell(part, i, len(steps))
+        try:
+            fn()
+        except Exception as e:
+            errors.append(f"{PARTS[part][0]}: {e}")
+            log(f"Problem with {PARTS[part][0].lower()}: {e}")
     if not preset.is_backup or "in_use" in preset.data:
         set_current(preset.data["in_use"] if preset.is_backup else preset.id)
     log("Done" if not errors else f"Done with {len(errors)} problem(s)")

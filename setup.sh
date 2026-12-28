@@ -55,10 +55,10 @@ if [[ ${XDG_CURRENT_DESKTOP:-} != *KDE* ]] && ! pgrep -x plasmashell >/dev/null 
 fi
 
 # ---------------------------------------------------------------- package lists
-# App needs: Python GObject + GTK4 + libadwaita + cairo, Qt's qdbus, KDE config tools, a Nerd symbols font, kitty.
+# App needs: Python GObject + GTK4 + libadwaita + WebKitGTK + cairo, Qt's qdbus, KDE config tools, a Nerd symbols font, kitty.
 case $PM in
   pacman)
-    APP_PKGS=(python python-gobject python-cairo gtk4 libadwaita qt6-tools kconfig xdg-user-dirs kitty
+    APP_PKGS=(python python-gobject python-cairo gtk4 libadwaita webkitgtk-6.0 qt6-tools kconfig xdg-user-dirs kitty
               ttf-nerd-fonts-symbols-mono ttf-fira-code)
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search starship zoxide atuin fzf eza bat fastfetch)
     ASCII_PKGS=(python-pillow ffmpeg qt6-webengine qt6-multimedia)
@@ -66,21 +66,21 @@ case $PM in
     [[ $YES == 1 ]] && INSTALL+=(--noconfirm)
     is_installed() { pacman -Qq "$1" >/dev/null 2>&1; } ;;
   dnf)
-    APP_PKGS=(python3-gobject python3-cairo gtk4 libadwaita qt6-qttools kf6-kconfig xdg-user-dirs kitty fira-code-fonts)
+    APP_PKGS=(python3-gobject python3-cairo gtk4 libadwaita webkitgtk6.0 qt6-qttools kf6-kconfig xdg-user-dirs kitty fira-code-fonts)
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting fzf zoxide bat fastfetch)
     ASCII_PKGS=(python3-pillow ffmpeg-free qt6-qtwebengine qt6-qtmultimedia)
     INSTALL=(sudo dnf install)
     [[ $YES == 1 ]] && INSTALL+=(-y)
     is_installed() { rpm -q "$1" >/dev/null 2>&1; } ;;
   apt)
-    APP_PKGS=(python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 qdbus-qt6 xdg-user-dirs kitty fonts-firacode)
+    APP_PKGS=(python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 qdbus-qt6 xdg-user-dirs kitty fonts-firacode)
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting fzf zoxide bat)
     ASCII_PKGS=(python3-pil ffmpeg qml6-module-qtwebengine qml6-module-qtmultimedia)
     INSTALL=(sudo apt-get install)
     [[ $YES == 1 ]] && INSTALL+=(-y)
     is_installed() { dpkg -s "$1" >/dev/null 2>&1; } ;;
   zypper)
-    APP_PKGS=(python3-gobject python3-gobject-cairo typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 qt6-tools-qdbus kitty fira-code-fonts)
+    APP_PKGS=(python3-gobject python3-gobject-cairo typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 typelib-1_0-WebKit-6_0 qt6-tools-qdbus kitty fira-code-fonts)
     SH_PKGS=(zsh zsh-autosuggestions zsh-syntax-highlighting fzf zoxide bat starship eza)
     ASCII_PKGS=(python3-Pillow qt6-webengine-imports qt6-multimedia-imports)
     INSTALL=(sudo zypper install)

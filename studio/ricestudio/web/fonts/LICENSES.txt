@@ -1,0 +1,25 @@
+Fonts the Rice Studio window is set in.
+Each font keeps its own licence; the full texts are next to this file.
+They are packed as WOFF2. The symbols font is cut down to the symbols the window needs.
+
+Geist
+  file     Geist.woff2
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+
+Instrument Sans
+  file     InstrumentSans.woff2
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
+
+JetBrains Mono
+  file     JetBrainsMono.woff2
+  licence  SIL Open Font License 1.1 (OFL-1.1.txt)
+  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+Symbols Nerd Font
+  file     NerdSymbols.woff2
+  licence  MIT License (MIT-NerdFonts.txt)
+  Copyright (c) 2014 Ryan L McIntyre
+  The symbols inside come from several icon sets with licences of their own:
+  https://github.com/ryanoasis/nerd-fonts/blob/master/license-audit.md

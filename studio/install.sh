@@ -34,6 +34,11 @@ install -m 755 "$SRC/bin/rice-fetch" "$HOME/.local/bin/rice-fetch"
 if [[ -d "$HOME/.local/share/plasma/wallpapers/dev.rice.asciiwallpaper" ]]; then
   "$HOME/.local/bin/rice-studio" live install 2>/dev/null | grep -i restart || true
 fi
+# the icon, with a simpler drawing for small sizes
+ICONS="$HOME/.local/share/icons/hicolor"
+install -Dm644 "$SRC/data/icons/dev.rice.Studio.svg" "$ICONS/scalable/apps/dev.rice.Studio.svg"
+for s in 16 22 24 32; do install -Dm644 "$SRC/data/icons/dev.rice.Studio-small.svg" "$ICONS/${s}x$s/apps/dev.rice.Studio.svg"; done
+touch "$ICONS"      # programs that are already running look again
 cat > "$HOME/.local/share/applications/dev.rice.Studio.desktop" <<DESK
 [Desktop Entry]
 Type=Application
@@ -41,7 +46,7 @@ Name=Rice Studio
 GenericName=Desktop Looks
 Comment=Change, preview and save whole-desktop themes: wallpapers, colours, panels, widgets, terminal and prompt
 Exec=$HOME/.local/bin/rice-studio
-Icon=preferences-desktop-theme
+Icon=dev.rice.Studio
 Categories=Settings;DesktopSettings;Qt;GTK;
 Keywords=theme;wallpaper;rice;kitty;zsh;panel;widgets;preset;
 StartupNotify=true

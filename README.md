@@ -1,72 +1,57 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/art/hero-dark.svg">
-  <img src="docs/art/hero-light.svg" width="100%" alt="Rice Studio. A planet made of dots hangs over dotted waves, a red dot runs along its orbit, and the command rice-studio apply night turns the waves blue.">
-</picture>
+<img src="docs/art/hero.svg" width="100%" alt="Rice Studio, in letters made of dots. Beside the name a dotted planet turns, a glowing dot runs along its orbit, and every few seconds another world takes its place.">
 
 ### One click to a new desktop. One click back.
 
-Rice Studio is a desktop app for KDE Plasma 6. A preset holds your whole desktop: wallpapers, lock screen, colours, icons, fonts, sounds, panels, widgets, terminal, prompt and fetch. Applying one saves a restore point first, so you can try anything and lose nothing.
+Rice Studio is a desktop app for KDE Plasma 6. A look holds the whole thing: wallpapers, lock screen, colours, icons, fonts, sounds, panels, widgets, terminal, prompt and fetch. Applying one saves a restore point first, so you can try anything and lose nothing.
 
-[Start](#start) · [Four looks](#the-four-looks) · [Rice Studio](#rice-studio) · [Live wallpapers](#live-ascii-wallpapers) · [Wallpapers](#wallpapers) · [Fetch](#fetch) · [Terminal](#terminal-and-prompt) · [Undo](#undo) · [Reference](#reference)
+[Start](#start) · [Four looks](#the-four-looks) · [Make it yours](#make-it-yours) · [Undo](#undo) · [Live wallpapers](#live-ascii-wallpapers) · [Wallpapers](#wallpapers) · [Fetch](#fetch) · [Terminal](#terminal-and-prompt) · [Reference](#reference)
 
 <p>
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/looks/looks-still.webp">
-  <img src="docs/looks/looks.webp" width="100%" alt="One Plasma desktop changes from Night to Day, Moss and Slate. Wallpaper, panel, windows, icons, terminal and prompt all change together.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/studio/apply-still.webp">
+  <img src="docs/studio/apply.webp" width="100%" alt="A Plasma desktop with Rice Studio, a file manager and a terminal open. The pointer looks through Slate, Moss and Day and presses Apply. Wallpaper, panel, windows, icons and terminal all turn light. One click on Undo, and the dark desktop from before is back.">
 </picture>
-<br><sub>Four presets on one desktop, with a Fetch logo coloured to match each of them. The wave between them is drawn for this page.</sub>
+<br><sub>A real Plasma desktop, with only the waiting cut short. Orbit, the look it starts from, was made in Rice Studio out of the Dot Orbit wallpaper and one accent colour.</sub>
 </p>
 
-## <a href="#start"><img src="docs/art/moon-1.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Start
+## <a href="#start"><img src="docs/art/mark-1.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Start
 
 ```bash
 git clone https://github.com/schpeterzon/rice-studio.git && cd rice-studio
 ./setup.sh --shell
 ```
 
-Tested on CachyOS and Bazzite, and written for other Arch systems, Fedora KDE, Kubuntu and openSUSE too. The script shows what is missing and asks before it installs anything. The app itself lives in your home folder.
+The script shows what is missing and asks before it installs anything. The app itself lives in your home folder. Your desktop stays exactly as it is until you press **Apply**.
 
-Your desktop stays exactly as it is until you press **Apply**.
+Tested on CachyOS and Bazzite, and written for other Arch systems, Fedora KDE, Kubuntu and openSUSE too.
 
 **Only curious?** `bin/rice-try night` opens one kitty window with the complete terminal setup and touches none of your files. Close it and it is gone. It needs kitty and zsh.
 
-## <a href="#the-four-looks"><img src="docs/art/moon-2.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;The four looks
+## <a href="#the-four-looks"><img src="docs/art/mark-2.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;The four looks
 
 Two follow the day, two fit any hour. Each one pairs wallpapers for 16:9, 21:9 and the lock screen with a Plasma colour scheme, a terminal palette and a prompt.
 
 <p>
-<img src="docs/looks/night.webp" width="50%" alt="Night: a crescent moon over dark blue ridges, black windows, blue accents"><img
-src="docs/looks/day.webp" width="50%" alt="Day: a pale sun over a misty fjord, white windows, blue-grey accents">
-<img src="docs/looks/moss.webp" width="50%" alt="Moss: a stone-coloured moon on deep green, green windows and icons"><img
-src="docs/looks/slate.webp" width="50%" alt="Slate: Bauhaus shapes in sand, rust and slate blue, dark grey windows">
+<img src="docs/looks/night.webp" width="50%" alt="Night, with the palette Lantern Tide: a crescent moon over dark blue ridges, black windows, blue accents"><img
+src="docs/looks/day.webp" width="50%" alt="Day, with the palette Fjord Morning: a pale sun over a misty fjord, white windows, blue-grey accents">
+<img src="docs/looks/moss.webp" width="50%" alt="Moss, with the palette Moss and Stone: a stone-coloured moon on deep green, green windows and icons"><img
+src="docs/looks/slate.webp" width="50%" alt="Slate, with the palette Slate Bauhaus: Bauhaus shapes in sand, rust and slate blue, dark grey windows">
 </p>
 
 **Night** is true black for OLED screens, with a cool blue accent. **Day** is light and airy, fjord blues on Breeze Light. **Moss** keeps to muted greens and stone. **Slate** puts warm sand on slate, with Bauhaus shapes.
 
-```bash
-rice-studio apply night   # or day, moss, slate
-```
+## <a href="#make-it-yours"><img src="docs/art/mark-3.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Make it yours
 
-## <a href="#rice-studio"><img src="docs/art/moon-3.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Rice Studio
-
-Every card is a whole desktop, drawn on your own monitors with its wallpapers, panels and terminal.
-
-<p>
-<img src="docs/studio/presets.webp" width="100%" alt="The Presets page of Rice Studio: a card for each look with a preview of two monitors, and buttons to apply or customise it">
-</p>
-
-### Change it and watch it happen
-
-Wallpaper for each screen, colours, icons, cursor, window corners, palette, prompt, fetch, panels. The preview redraws with every choice, long before anything touches your desktop.
+Rice Studio draws every look on your own monitors, with its wallpapers, panels and terminal. Open *Customize* and the picture follows each choice, long before anything touches your desktop.
 
 <p>
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/studio/editor-still.webp">
-  <img src="docs/studio/editor.webp" width="100%" alt="The editor: one click on a ready-made look changes wallpaper, terminal, prompt and fetch at once. Then a palette and a wallpaper are picked on the right, and the two monitors and the terminal on the left follow. Last, one switch turns the panel and windows light, then dark again">
+  <img src="docs/studio/editor.webp" width="100%" alt="Customizing a look: one click on a ready-made one changes wallpaper, terminal, prompt and fetch at once, one more changes the accent colour. A click on the logo in the picture opens its settings, where a font turns it into a word. Last, one switch turns the panel and windows light, then dark again">
 </picture>
 </p>
 
-**In a hurry?** Depths, Energy, Hell, Neptune and Glass are ready-made looks. Each is a wallpaper, a terminal, a prompt and a fetch that belong together. One click in *Customize → Look* puts all four in your preset. Its colours, icons and panels stay as they are.
+**In a hurry?** Depths, Energy, Hell, Neptune and Glass are ready-made looks. Each is a wallpaper, a terminal, a prompt and a fetch that belong together. One click in *Customize → Look* puts all four into the look you are changing. Its colours, icons and panels stay as they are.
 
 **Light or dark?** One switch on the same page turns colour scheme, panels, icons and window borders together. Once applied, open windows follow, KDE and GTK alike. Wallpaper and terminal stay as they are.
 
@@ -78,26 +63,38 @@ One palette colours the terminal, its tabs and the prompt. Start from any of the
 <img src="docs/art/palettes.svg" width="100%" alt="Palettes: Lantern Tide, Fjord Morning, Moss and Stone, Slate Bauhaus, Depths, Energy, Hell, Neptune, Glass, Catppuccin Mocha, Tokyo Night, Gruvbox Dark, Nord, Everforest, Kanagawa, Rose Pine Dawn, and your own colours">
 </p>
 
+### What else it does
+
+- **Starts with what you have.** *Save this desktop* keeps it all, your kitty and zsh files byte for byte.
+- **Knows your monitors.** One wallpaper for each screen, in 21:9 where the screen is an ultrawide.
+- **Works with global themes.** WhiteSur, Breeze or any other, with its panel layout if you like.
+- **Keeps other people’s rices.** Installed one? Save it as a look, with its fonts, sounds, widgets and programs, and switch between it and your own desktop.
+- **Shapes your windows.** Opacity at rest and while moving, blur, wobble, corners, border, title bar.
+- **Travels.** Pictures, live wallpapers, themes and widgets come along to your next computer.
+- **Updates itself.** It shows what is new on GitHub and installs it with a click.
+
 ### Let the clock do it, or go back in time
 
 Switch looks at set times of the day, and return to any earlier state of your desktop whenever you like.
 
 <p>
-<img src="docs/studio/schedule.webp" width="50%" alt="The Schedule page: Day at 07:00, Slate at 17:00, Night at 21:00"><img
-src="docs/studio/restore.webp" width="50%" alt="The Restore points page: earlier desktops with their dates, some of them starred">
+<img src="docs/studio/schedule.webp" width="50%" alt="The Schedule page: a dial of the day with Day at 07:00, Slate at 17:00 and Night at 21:00"><img
+src="docs/studio/restore.webp" width="50%" alt="The Restore points page: a picture of an earlier desktop, what it was made of, and a row of planets, one for each point">
 </p>
 
-### The rest, briefly
+## <a href="#undo"><img src="docs/art/mark-4.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Undo
 
-- **Starts with what you have.** *Save current desktop* keeps it all, your kitty and zsh files byte for byte.
-- **Knows your monitors.** One wallpaper for each screen, in 21:9 where the screen is an ultrawide.
-- **Works with global themes.** WhiteSur, Breeze or any other, with its panel layout if you like.
-- **Keeps other people's rices.** Installed one? Save it as a preset, with its fonts, sounds, widgets and programs, and switch between it and your own desktop.
-- **Shapes your windows.** Opacity at rest and while moving, blur, wobble, corners, border, title bar.
-- **Travels.** Pictures, live wallpapers, themes and widgets come along to your next computer.
-- **Updates itself.** A banner shows what is new on GitHub and installs it.
+Trying things is only fun when you can take them back.
 
-## <a href="#live-ascii-wallpapers"><img src="docs/art/moon-4.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Live ASCII wallpapers
+- **Before** a look is applied, a restore point saves the wallpapers, lock screen, colours, fonts, sounds, panels, widgets, terminal, shell and fetch.
+- **Right after**, *Undo* is one click in the app, or `rice-studio restore` in a terminal.
+- **Later**, go back to any of the last 25. Star one to keep it for good.
+- **Always**, *My desktop (original)* is the desktop you had before the first launch.
+- **Even when it wasn’t Rice Studio.** When another rice’s installer or a global theme changes your desktop, Rice Studio notices, keeps the desktop from before and asks: go back, or save the new one as a look?
+
+Your login shell is never changed, and lines you added to your `.zshrc` stay when you apply a look. The panels disappear for a second or two on *Undo*, and when a look brings its own: Plasma restarts its shell to load them.
+
+## <a href="#live-ascii-wallpapers"><img src="docs/art/mark-5.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Live ASCII wallpapers
 
 Fifteen scenes made of nothing but characters. None of them is a video. Every frame is drawn live, so they answer the pointer, your clicks and, if you like, sound.
 
@@ -114,7 +111,7 @@ Fifteen scenes made of nothing but characters. None of them is a video. Every fr
 
 ### Your pictures move too
 
-*Convert…* turns a picture, GIF or video into characters, in its own colours or as a green, amber, ice, monochrome or sunset terminal. It ripples under the pointer like the built-in scenes do. Ready-made ASCII videos work as well, for example the [ASCII Landscapes](https://macaroninoodle.itch.io/ascii-landscapes) pack.
+*Turn into characters…* takes a picture, GIF or video and draws it in letters, in its own colours or as a green, amber, ice, monochrome or sunset terminal. It ripples under the pointer like the built-in scenes do. Ready-made ASCII videos work as well, for example the [ASCII Landscapes](https://macaroninoodle.itch.io/ascii-landscapes) pack.
 
 ```bash
 rice-studio live eye                 # any scene, or a video file
@@ -149,7 +146,7 @@ A small Plasma wallpaper plugin hosts the scenes. It only watches the pointer, s
 To try the scenes without installing anything, open `studio/data/ascii/engine/index.html` in a browser. The arrow keys change the scene, M turns on the microphone.
 </details>
 
-## <a href="#wallpapers"><img src="docs/art/moon-5.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Wallpapers
+## <a href="#wallpapers"><img src="docs/art/mark-6.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Wallpapers
 
 Twenty-seven of them, each in 3840 × 2160 and 3440 × 1440, all drawn by the scripts in [`generators/`](generators). Click one to open it in 4K.
 
@@ -188,7 +185,7 @@ href="wallpapers/minimal/waves-4k.png"><img src="docs/wallpapers/waves.webp" wid
 
 The gallery in Rice Studio also lists every wallpaper that System Settings knows, and any picture of your own.
 
-## <a href="#fetch"><img src="docs/art/moon-6.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Fetch
+## <a href="#fetch"><img src="docs/art/mark-7.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Fetch
 
 Your system info, with a logo that arrives in style.
 
@@ -199,14 +196,14 @@ Your system info, with a logo that arrives in style.
 </picture>
 </p>
 
-The **Fetch** tab builds it with a live preview:
+The **Fetch** page builds it with a live preview:
 
 - **Ready-made.** Five themes, eighteen logos (cats, Tux, CachyOS, a burning skull, Neptune…) and fifteen fonts for your own word. Click one, then change whatever you like. The fonts are [free to share](studio/data/fetch/fonts/LICENSES.txt).
 - **Logo.** Eight shapes, any word in any font, a picture, a GIF, or your distro’s own logo. Drawn in blocks, braille dots or plain characters, in one colour, a gradient or the original colours.
 - **Animation.** Decode, scan line, rain, glitch, typewriter, shimmer, colour wave, pulse, or the GIF’s own frames.
 - **Info.** Twenty-one lines to choose from, five layouts, your own icons, labels and order.
 - **New terminals.** Greet you with the animated logo, a still one, or nothing at all.
-- **In a preset.** *Customize → Fetch* gives a preset its own fetch. Presets without one leave yours alone.
+- **In a look.** *Customize → Fetch* gives a look its own fetch. Looks without one leave yours alone.
 
 ```bash
 rice-fetch                  # play it now, --loop keeps it moving
@@ -214,7 +211,7 @@ rice-studio fetch restore   # bring back your old fastfetch config
 rice-studio fetch apply --logo text:HELLO --style braille --effect decode --layout panel
 ```
 
-## <a href="#terminal-and-prompt"><img src="docs/art/moon-7.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Terminal and prompt
+## <a href="#terminal-and-prompt"><img src="docs/art/mark-8.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Terminal and prompt
 
 The terminal is kitty, with blur, transparency, a cursor trail and rounded tabs. The shell is zsh, with suggestions, syntax highlighting, history search, zoxide, atuin, fzf, eza and bat. The prompt is starship. It comes in four sizes and takes its colours from the palette.
 
@@ -225,25 +222,13 @@ src="docs/prompts/lean.webp" width="50%" alt="Lean prompt">
 src="docs/prompts/two-line.webp" width="50%" alt="Two-line prompt with a connecting bracket">
 </p>
 
-## <a href="#undo"><img src="docs/art/moon-8.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Undo
-
-Trying things is only fun when you can take them back.
-
-- **Before** a preset is applied, a restore point saves the wallpapers, lock screen, colours, fonts, sounds, panels, widgets, terminal, shell and fetch.
-- **Right after**, *Undo* is one click in the app, or `rice-studio restore` in a terminal.
-- **Later**, go back to any of the last 25. Star one to keep it for good.
-- **Always**, *My desktop (original)* is the desktop you had before the first launch.
-- **Even when it wasn't Rice Studio.** When another rice's installer or a global theme changes your desktop, Rice Studio notices, keeps the desktop from before and asks: go back, or save the new look as a preset?
-
-Your login shell is never changed, and lines you added to your `.zshrc` stay when you apply a preset. The panels disappear for a second or two on *Undo*, and when a preset brings its own: Plasma restarts its shell to load them.
-
-## <a href="#reference"><img src="docs/art/moon-9.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Reference
+## <a href="#reference"><img src="docs/art/mark-9.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Reference
 
 <details>
 <summary><b>Install options</b></summary>
 <br>
 
-`./setup.sh` alone installs the app and what it needs: GTK 4, libadwaita, kitty, Fira Code and the Nerd Font symbols. Add any of these:
+`./setup.sh` alone installs the app and what it needs: GTK 4, libadwaita, WebKitGTK, kitty, Fira Code and the Nerd Font symbols. Add any of these:
 
 | Option | What it does |
 |:--|:--|
@@ -251,15 +236,15 @@ Your login shell is never changed, and lines you added to your `.zshrc` stay whe
 | `--corners` | also installs the [Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) effect for KWin, or builds it again after a KWin update |
 | `--no-ascii` | leaves out what live wallpapers, the converter and Fetch logos need |
 | `--yes` | installs the packages without asking |
-| `--uninstall` | removes the app and keeps your presets and restore points |
+| `--uninstall` | removes the app and keeps your looks and restore points |
 
 The app is installed for your user only, in `~/.local/share/rice-studio` and `~/.local/bin/rice-studio`.
 
 By hand on Arch or CachyOS:
 
 ```bash
-sudo pacman -S --needed python-gobject python-cairo gtk4 libadwaita qt6-tools kconfig kitty \
-     ttf-nerd-fonts-symbols-mono ttf-fira-code
+sudo pacman -S --needed python-gobject python-cairo gtk4 libadwaita webkitgtk-6.0 \
+     qt6-tools kconfig kitty ttf-nerd-fonts-symbols-mono ttf-fira-code
 # live wallpapers, the converter and Fetch logos
 sudo pacman -S --needed python-pillow ffmpeg qt6-webengine qt6-multimedia
 # terminal tools
@@ -283,6 +268,7 @@ studio/install.sh
 
 - KDE Plasma 6, on Wayland or X11
 - Python 3 with PyGObject, GTK 4 and libadwaita 1.7 or newer
+- WebKitGTK 6.0 for the window. Without it, Rice Studio opens a simpler window that can do the same. The installer does not add it on Bazzite and other systems that come as an image.
 - kitty, and Symbols Nerd Font Mono for the icons in the prompt
 - For live wallpapers, the converter and Fetch logos: Qt WebEngine, Qt Multimedia, Pillow and ffmpeg
 
@@ -292,6 +278,8 @@ Some systems do not package every terminal tool. The shell setup works without t
 <details>
 <summary><b>Command line</b></summary>
 <br>
+
+On the command line, a look is called a preset.
 
 ```text
 rice-studio                         open the app
@@ -331,11 +319,11 @@ rice-studio update [--check]        update from GitHub, or only look
 <summary><b>Updates</b></summary>
 <br>
 
-Rice Studio looks at GitHub when it starts. If the branch you installed from has new commits, a banner appears. **Update…** lists them, installs them and offers to restart the app. *Check for updates* in the menu does the same at any time, and you can turn off the check at start there.
+Rice Studio looks at GitHub when it starts. If the branch you installed from has new commits, it tells you at the bottom left. Click there to read what is new and install it. *Look for updates* in the menu does the same at any time, and you can turn off the check at start there.
 
 - It uses the folder you ran `setup.sh` in. If that folder is gone, the new version is downloaded from GitHub instead.
 - A clean checkout is moved forward and installed. If you changed files in it, the new version is installed from a temporary copy and your folder stays as it is.
-- Presets, restore points and settings are kept. If the live wallpaper plugin changed, Plasma loads it after a restart or the next login.
+- Looks, restore points and settings are kept. If the live wallpaper plugin changed, Plasma loads it after a restart or the next login.
 </details>
 
 <details>
@@ -344,15 +332,15 @@ Rice Studio looks at GitHub when it starts. If the branch you installed from has
 
 The installer of another rice, or a global theme from System Settings, changes your desktop without Rice Studio. When a new look comes in that way, the desktop from before it is kept as a restore point, and the app asks what you want:
 
-- **Go back to how it was** puts back wallpapers, colours, icons, fonts, sounds, panels, widgets, terminal and shell, and also the splash screen, window effects, shortcuts and app style. Programs that belong to the look are stopped. Other settings you changed in the meantime stay.
-- **Save as a preset…** keeps the look with everything it needs: themes, icons, widgets, effects and programs. You can switch to it later, even after it has been uninstalled.
-- **Keep it, don't ask again** leaves everything as it is.
+- **Go back** puts back wallpapers, colours, icons, fonts, sounds, panels, widgets, terminal and shell, and also the splash screen, window effects, shortcuts and app style. Programs that belong to the look are stopped. Other settings you changed in the meantime stay.
+- **Save as a look** keeps it with everything it needs: themes, icons, widgets, effects and programs. You can switch to it later, even after it has been uninstalled.
+- **Keep it and don’t ask again**, behind the three dots, leaves everything as it is.
 
-Rice Studio looks in the background, a minute or two after the last change. You can turn that off under *Restore points*, or with `rice-studio watch off`. It then only looks while you use it.
+Rice Studio looks in the background, a minute or two after the last change. You can turn that off in the menu (*Notice changes from outside*), or with `rice-studio watch off`. It then only looks while you use it.
 
 - **Files stay.** Going back turns a look off. Its files stay on your computer until you run its own uninstaller.
 - **Your account only.** The login screen and other things that need an administrator password are not saved and not put back.
-- **Presets with programs.** A saved look can contain programs. When they aren't on your computer, the app lists them before it installs them. Only apply such a preset if you trust where it comes from.
+- **Looks with programs.** A saved look can contain programs. When they aren’t on your computer, the app lists them before it installs them. Only apply such a look if you trust where it comes from.
 - **Before you share one**, look through its folder in `~/.local/share/rice-studio/presets`. Some rices keep notes about your earlier desktop among their files.
 </details>
 
@@ -363,12 +351,12 @@ Rice Studio looks in the background, a minute or two after the last change. You 
 kitty cannot round its own window, so KDE draws the corners.
 
 - **With a title bar**, the window theme draws it and rounds its corners.
-- **Any radius, with or without a title bar**, needs the [Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) effect. It rounds every window, not only kitty, and its outline is used for the coloured border. Install it with `./setup.sh --corners` or from *Customize → Terminal → Window shape*.
+- **Any radius, with or without a title bar**, needs the [Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) effect. It rounds every window, not only kitty, and its outline is used for the coloured border. Install it with `./setup.sh --corners` or from *Customize → Terminal*.
 - **Without the effect**, kitty draws a square border around its own window.
 
-KWin only loads an effect that was built for exactly its own version. **After a KWin update, windows are square again until the effect has been rebuilt.** Rice Studio tells you when that is the case: click *Rebuild…*, or run `rice-studio corners`. It takes a minute or two, and the corners come back without logging out.
+KWin only loads an effect that was built for exactly its own version. **After a KWin update, windows are square again until the effect has been rebuilt.** Rice Studio tells you when that is the case: click *Rebuild*, or run `rice-studio corners`. It takes a minute or two, and the corners come back without logging out.
 
-- **Arch and CachyOS**: built on your computer from `kwin-effect-rounded-corners` in the AUR, with `paru` or `yay` (on CachyOS, paru is installed first when neither is there). The ready-made package in CachyOS's repository can be behind CachyOS's own KWin, so it isn't used.
+- **Arch and CachyOS**: built on your computer from `kwin-effect-rounded-corners` in the AUR, with `paru` or `yay` (on CachyOS, paru is installed first when neither is there). The ready-made package in CachyOS’s repository can be behind CachyOS’s own KWin, so it isn’t used.
 - **Fedora and Bazzite**: from the COPR `matinlotfali/KDE-Rounded-Corners`. On Bazzite it is layered with `rpm-ostree` and needs a reboot.
 
 Maximised and full-screen windows stay square. With blur turned on, a faint square of it stays visible behind each corner.
@@ -391,13 +379,15 @@ Configs that use the same palettes and wallpapers are in [`wm/`](wm):
 
 ```text
 rice-studio/
-├── studio/                 Rice Studio (Python, GTK 4, libadwaita)
-│   ├── ricestudio/         core.py (presets, restore points) · render.py (previews) · app.py
+├── studio/                 Rice Studio (Python, GTK 4, WebKitGTK)
+│   ├── ricestudio/         core.py (presets, restore points) · render.py (previews)
 │   │                       live.py · asciiart.py · fetch.py · app_ascii.py
 │   │                       looks.py (ready-made looks, fetch logos and fonts) · lightdark.py
 │   │                       details.py (fonts, sounds, effects, programs) · watch.py (looks from elsewhere)
 │   │                       rawconf.py (KDE's settings files) · shellrc.py (your own .zshrc lines)
+│   │                       webapp.py · webdata.py · web/ (the window and its fonts) · app.py (the simpler one)
 │   ├── data/ascii/         engine/ (draws the scenes) · plasma/ (the wallpaper plugin)
+│   ├── data/icons/         the app icon
 │   ├── data/fetch/         logos/ · fonts/ (for the ready-made fetches)
 │   ├── bin/                rice-studio (app and command line) · rice-fetch
 │   └── install.sh          installs the app for your user, called by setup.sh
@@ -425,7 +415,7 @@ python3 -m venv .venv && .venv/bin/pip install numpy scipy pillow
 python3 generators/themes.py out/themes                     # needs ImageMagick
 ```
 
-`generators/readme_art.py` draws the planet, the moons, the palettes and the waves on this page.
+`generators/readme_art.py` draws the title, the small planets, the palettes and the footer of this page. It also needs `fonttools` and `brotli`.
 </details>
 
 <details>
@@ -434,7 +424,7 @@ python3 generators/themes.py out/themes                     # needs ImageMagick
 
 Rice Studio is free software under the [MIT licence](LICENSE), and so are its wallpapers, live scenes and pixel art. Some parts come from others:
 
-- **Fonts** in the text logos keep their own licences, listed in [`LICENSES.txt`](studio/data/fetch/fonts/LICENSES.txt).
+- **Fonts** keep their own licences. The window uses Geist, Instrument Sans, JetBrains Mono and the Nerd Font symbols ([list](studio/ricestudio/web/fonts/LICENSES.txt)), the text logos fifteen more ([list](studio/data/fetch/fonts/LICENSES.txt)).
 - **Palettes**: [Catppuccin](https://github.com/catppuccin/catppuccin), [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme), [Gruvbox](https://github.com/morhetz/gruvbox), [Nord](https://github.com/nordtheme/nord), [Everforest](https://github.com/sainnhe/everforest), [Kanagawa](https://github.com/rebelot/kanagawa.nvim) and [Rosé Pine](https://github.com/rose-pine/rose-pine-theme) were made by their authors.
 - **Tux** is drawn after the penguin Larry Ewing made with The GIMP.
 - **The CachyOS logo** belongs to [CachyOS](https://cachyos.org). Rice Studio is not part of CachyOS or KDE.
@@ -442,9 +432,6 @@ Rice Studio is free software under the [MIT licence](LICENSE), and so are its wa
 
 <p>
 <br>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/art/foot-dark.svg">
-  <img src="docs/art/foot-light.svg" width="100%" alt="The planet sets behind the waves.">
-</picture>
+<img src="docs/art/foot.svg" width="100%" alt="The edge of the planet, with its orbit and the glowing dot.">
 <br><sub>Tested with KDE Plasma 6 on CachyOS and Bazzite.</sub>
 </p>
