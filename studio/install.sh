@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Installs Rice Studio for this user. Changes no desktop or terminal settings:
-# it only adds the app, its wallpapers and a menu entry. Remove with ./uninstall.sh
+# Installs Rice Studio for this user. Changes no desktop or terminal settings: it only adds the app, its wallpapers,
+# a menu entry and a check that runs when something else changes your look. Remove with ./uninstall.sh
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
 APPDATA="$HOME/.local/share/rice-studio"
@@ -53,4 +53,6 @@ systemctl --user disable --now rice-theme.timer 2>/dev/null || true
 if grep -q "Rice Studio" "$HOME/.zshrc" 2>/dev/null; then
   (cd "$APPDATA/app" && python3 -c "from ricestudio import fetch; fetch.install_start_hook(log=lambda m: None)") || true
 fi
+# remember how the desktop looks now, so there is a way back when something else changes it (off: rice-studio watch off)
+"$HOME/.local/bin/rice-studio" watch >/dev/null 2>&1 || true
 echo "Rice Studio installed. Open it from the app menu, or run: rice-studio"

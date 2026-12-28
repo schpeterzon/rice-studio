@@ -3,11 +3,11 @@
 A preset is a folder:  presets/<id>/preset.json  (+ layout/ with panel & widget files, cli/ with raw configs,
 preview.png).  A restore point is the same thing, stored under backups/, so restoring = applying it.
 """
-import hashlib, json, os, re, shutil, subprocess, tempfile, time, uuid
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import palettes
+from . import palettes, rawconf
 
 HOME = Path.home()
 CFG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
@@ -69,6 +69,7 @@ MAX_BACKUPS = 25
 PARTS = {  # id -> (label, description)
     "wallpaper": ("Wallpapers and lock screen", "Per-screen wallpaper and the lock screen image"),
     "theme": ("Colours, icons and style", "Colour scheme, accent, Plasma style, icons, cursor, window borders"),
+    "system": ("Fonts, sounds and the rest", "Splash screen, app style, effects, Konsole, file manager, and programs a look keeps running"),
     "layout": ("Panels, widgets and desktop icons", "Restarts the Plasma shell for a moment"),
     "terminal": ("Terminal (kitty)", "Colours, font, transparency"),
     "shell": ("Shell and prompt", "zsh setup and the starship prompt"),
@@ -263,7 +264,7 @@ def locate(path, preset_dir=None):
 
 def resolve_wallpaper(choice, screen=None, lock=False, preset_dir=None):
     """choice = library id or 'file:/path'. Picks the ultrawide variant for wide screens."""
-    if not choice:
+    if not choice or choice.startswith("plugin:"):
         return None
     if choice.startswith("live:"):   # live ASCII wallpaper: a converted picture has a thumbnail
         try:
@@ -507,15 +508,28 @@ def current_theme_state():
                        kread("kwinrc", ["org.kde.kdecoration2"], "theme", "Breeze")],
     }
 
+def theme_of(desktop):
+    """Only the theme values from a preset's desktop settings."""
+    return {k: desktop.get(k) for k in ("colorscheme", "accent", "icons", "plasma_style", "cursor", "decoration")}
+
+def _plugin_wallpaper(plugin, containment):
+    """A wallpaper of another type (plain colour, slideshow, one from the store) with its settings."""
+    head = f"[Containments][{containment}][Wallpaper][{plugin}]["
+    config = {g[len(head):-1]: {k: rawconf.value(v) for k, v in keys.items()}
+              for g, keys in rawconf.read(APPLETSRC).items() if g.startswith(head)}
+    return "plugin:" + json.dumps({"plugin": plugin, "config": config}, sort_keys=True)
+
 def current_wallpapers():
-    """{screen_index: image path} for the current activity."""
+    """{screen_index: image path, or "live:…" or "plugin:…" for other types} for the current activity."""
     out = {}
     try:
-        txt = plasma_js('var o={};for(const d of desktops()){if(d.wallpaperPlugin!="org.kde.image")continue;'
-                        'd.currentConfigGroup=["Wallpaper","org.kde.image","General"];'
-                        'var im=d.readConfig("Image");if(im&&!(d.screen in o))o[d.screen]=String(im);}print(JSON.stringify(o));')
-        for k, v in json.loads(txt.strip()).items():
-            out[int(k)] = v.replace("file://", "")
+        txt = plasma_js('var o={};for(const d of desktops()){d.currentConfigGroup=["Wallpaper","org.kde.image","General"];'
+                        'var im=d.wallpaperPlugin=="org.kde.image"?String(d.readConfig("Image")||""):"";'
+                        'if((im||d.wallpaperPlugin!="org.kde.image")&&!(d.screen in o))o[d.screen]=[d.wallpaperPlugin,d.id,im];}'
+                        'print(JSON.stringify(o));')
+        for k, (plugin, containment, image) in json.loads(txt.strip()).items():
+            if image or plugin:
+                out[int(k)] = image.replace("file://", "") if image else _plugin_wallpaper(plugin, containment)
     except Exception:
         pass
     try:   # screens showing a live ASCII wallpaper are recorded as such, so restore points bring it back
@@ -527,7 +541,33 @@ def current_wallpapers():
         pass
     return out
 
+def plugin_name(kind, plugin, preset_dir=None):
+    """What the author calls a widget, a wallpaper type or a global theme. It may only be there as a file saved in a preset."""
+    for base in [USER_SHARE] + SYS_SHARE + ([Path(preset_dir) / "assets/share"] if preset_dir else []):
+        try:
+            return json.loads((base / "plasma" / kind / plugin / "metadata.json").read_text())["KPlugin"]["Name"]
+        except (OSError, ValueError, KeyError):
+            pass
+    return plugin
+
+def wallpaper_name(choice, preset_dir=None):
+    """What to call a wallpaper choice."""
+    if not choice:
+        return "None"
+    if choice.startswith("live:"):
+        c = json.loads(choice[len("live:"):])
+        what = c.get("Scene") if c.get("Mode") == "scene" else Path(c.get("Anim") or "").parent.name or Path(c.get("Video") or "video").name
+        return f"Live ASCII · {what}"
+    if choice.startswith("plugin:"):
+        return plugin_name("wallpapers", json.loads(choice[len("plugin:"):])["plugin"], preset_dir)
+    return {i["id"]: i["name"] for i in wallpaper_library()}.get(choice) or Path(choice.replace("file:", "")).name
+
+def _lock_type():
+    return kread("kscreenlockerrc", ["Greeter"], "WallpaperPlugin", "org.kde.image")
+
 def current_lockscreen():
+    if _lock_type() != "org.kde.image":
+        return None
     v = kread("kscreenlockerrc", ["Greeter", "Wallpaper", "org.kde.image", "General"], "Image")
     return v.replace("file://", "") if v else None
 
@@ -564,8 +604,13 @@ def nice_name(plugin):
     tail = plugin.split(".")[-1]
     return re.sub(r"(?<!^)(?=[A-Z])", " ", tail).replace("-", " ").replace("_", " ").title()
 
+def is_desktop(location, plugin):
+    """Is this containment a desktop? The others are panels and the inside of the system tray."""
+    return location in ("0", "", None) and bool(plugin) and plugin != "org.kde.panel" and "systemtray" not in plugin
+
 def parse_layout(appletsrc_text, shellrc_text="", screen_list=None):
-    """Summary used by the UI and preview: panels (with widget order) and desktop widgets with geometry."""
+    """Summary used by the UI and preview: panels (with widget order) and desktop widgets with geometry. "own" is the
+    plugin of a desktop that isn't KDE's: it paints everything itself, the wallpaper too."""
     g = parse_ini(appletsrc_text)
     sh = parse_ini(shellrc_text)
     scr = {s["i"]: s for s in (screen_list or [])}
@@ -586,7 +631,7 @@ def parse_layout(appletsrc_text, shellrc_text="", screen_list=None):
             panels.append({"id": cid, "screen": screen, "location": LOC.get(vals.get("location", "4"), "bottom"),
                            "thickness": int(float(thick)), "floating": view.get("floating", "1") == "1",
                            "widgets": [{"plugin": applets[i], "name": nice_name(applets[i])} for i in ids]})
-        elif plugin in ("org.kde.plasma.folder", "org.kde.desktopcontainment"):
+        elif is_desktop(vals.get("location"), plugin):
             s = scr.get(screen)
             geo = vals.get(f"ItemGeometries-{s['w']}x{s['h']}") if s else None
             geo = geo or vals.get("ItemGeometriesHorizontal", "")
@@ -594,7 +639,8 @@ def parse_layout(appletsrc_text, shellrc_text="", screen_list=None):
             for m in re.finditer(r"Applet-(\d+):([\d.]+),([\d.]+),([\d.]+),([\d.]+)", geo):
                 pos[m.group(1)] = [float(m.group(j)) for j in range(2, 6)]
             ws = [{"plugin": p, "name": nice_name(p), "geo": pos.get(i)} for i, p in sorted(applets.items(), key=lambda x: int(x[0]))]
-            desks.append({"id": cid, "screen": screen, "activity": vals.get("activityId", ""), "widgets": ws})
+            desks.append({"id": cid, "screen": screen, "activity": vals.get("activityId", ""), "widgets": ws,
+                          "own": None if plugin.startswith("org.kde.") else plugin})
     # Keep one desktop per screen (the one with the most widgets – other activities are rarely used)
     best = {}
     if scr:  # ignore leftovers from monitors that are no longer connected
@@ -713,8 +759,26 @@ def duplicate(preset, name=None):
     p.data.pop("builtin", None)
     p.data.pop("pinned_order", None)
     p.data["created"] = datetime.now().isoformat(timespec="seconds")
+    if preset.is_backup:
+        from . import details, watch
+        look = watch.Before.load(p.data.pop("look", None))
+        for k in ("in_use", "keep", "seen"):
+            p.data.pop(k, None)
+        p.save()
+        _make_movable(p, look)
     p.save()
     return p
+
+def _make_movable(preset, look):
+    """What named presets have and restore points don't need: the files of the look, so that it also comes back on
+    another computer or after its themes were removed."""
+    from . import details
+    try:
+        bundle_assets(preset)
+    except OSError:
+        pass
+    if preset.data.get("system"):
+        details.for_preset(preset, look)
 
 def delete(preset):
     shutil.rmtree(preset.path)
@@ -751,10 +815,18 @@ def capture_cli(dest):
             shutil.copy2(src, cli / name)
             present.append(name)
     (cli / "present.json").write_text(json.dumps(present))
+    if "zshrc" in present:
+        from . import shellrc, watch
+        shellrc.note(cli, watch.before())
 
-def capture_current(name, dest_root=PRESETS, description=""):
-    """Snapshot everything as a preset: theme values, wallpapers, raw kitty/zsh/starship files, layout."""
-    dest = Path(dest_root) / (slug(name) if dest_root == PRESETS else datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4])
+def capture_current(name, dest_root=PRESETS, description="", dest=None):
+    """Snapshot everything as a preset: theme values, wallpapers, raw kitty/zsh/starship files, layout and the rest. With
+    dest it goes to that folder in the format of a restore point."""
+    from . import details, fetch, watch
+    exact = dest is not None or dest_root == BACKUPS    # stays on this computer; named presets may move
+    if not exact:
+        watch.check(lambda m: None)     # is this the user's own desktop, or a look something else has set up?
+    dest = Path(dest or Path(dest_root) / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4] if exact else slug(name)))
     dest.mkdir(parents=True)
     walls = current_wallpapers()
     th = current_theme_state()
@@ -762,7 +834,7 @@ def capture_current(name, dest_root=PRESETS, description=""):
     data = default_preset(name)
     data["description"] = description
     data["desktop"].update(th)
-    choice = lambda v: v if v.startswith("live:") else "file:" + v
+    choice = lambda v: v if v.startswith(("live:", "plugin:")) else "file:" + v
     data["desktop"]["wallpaper"] = {"all": choice(first) if first else None,
                                     "screens": {str(k): choice(v) for k, v in walls.items()}}
     lock = current_lockscreen()
@@ -783,26 +855,36 @@ def capture_current(name, dest_root=PRESETS, description=""):
     p.save()
     capture_layout(dest)
     capture_cli(dest)
-    from . import fetch
-    data["fetch"] = fetch.capture(dest, exact=dest_root == BACKUPS)
+    data["fetch"] = fetch.capture(dest, exact=exact)
     data["start_hook"] = fetch.has_start_hook()
+    data["system"] = details.capture(dest)
+    if not exact:
+        _make_movable(p, watch.before())
     p.save()
-    if dest_root != BACKUPS:   # restore points stay on this computer, named presets may move
-        try:
-            bundle_assets(p)
-        except OSError:
-            pass
+    if not exact:
+        watch.saved(p)
     return p
 
+def saved_text(preset):
+    """What to say after saving a preset."""
+    left = (preset.data.get("system") or {}).get("left_out")
+    return f"Saved “{preset.name}”" + (f", but without {', '.join(left)}: too big, or it can't be read" if left else "")
+
 def make_restore_point(reason):
-    p = capture_current("Restore point", BACKUPS, reason)
-    p.data["in_use"] = current_preset_id()
+    from . import watch
+    p, look = capture_current("Restore point", BACKUPS, reason), watch.before()
+    p.data.update(in_use=current_preset_id(), look=look and look.data)
     p.save()
-    bs = list_backups()
-    for old in bs[MAX_BACKUPS:]:
-        if not old.data.get("keep"):
-            shutil.rmtree(old.path, ignore_errors=True)
+    clean_restore_points()
     return p
+
+def clean_restore_points():
+    """Only keep the newest ones, and those that are the way back from a look."""
+    from . import watch
+    needed = watch.needed()
+    for old in list_backups()[MAX_BACKUPS:]:
+        if not old.data.get("keep") and old.id not in needed:
+            shutil.rmtree(old.path, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- generating configs
@@ -964,7 +1046,7 @@ def _wait_for_plasma(timeout=25):
             time.sleep(0.6)
     return False
 
-def apply_layout(preset, log):
+def apply_layout(preset, log, kwin=True):
     lay = preset.path / "layout"
     if not (lay / APPLETSRC.name).exists():
         log("No saved layout in this preset, panels left alone")
@@ -993,7 +1075,7 @@ def apply_layout(preset, log):
             subprocess.Popen(["setsid", "-f", "plasmashell"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not _wait_for_plasma():
         log("The Plasma shell is slow to come back; wallpapers may need a second apply")
-    if preset.data.get("layout", {}).get("kwin") and (lay / KWINRC.name).exists():
+    if kwin and preset.data.get("layout", {}).get("kwin") and (lay / KWINRC.name).exists():
         shutil.copy2(lay / KWINRC.name, KWINRC)
         run([QDBUS, "org.kde.KWin", "/KWin", "reconfigure"])
         log("Window manager settings restored")
@@ -1002,13 +1084,16 @@ def apply_layout(preset, log):
 def apply_wallpapers(d, log, preset_dir=None, undo=False):
     scr = screens()
     w = d.get("wallpaper", {})
-    mapping, live_map = {}, {}
+    mapping, live_map, plugins = {}, {}, {}
     for s in scr:
         choice = w.get("screens", {}).get(str(s["i"])) or (None if undo and w.get("screens") else w.get("all"))
         if choice and choice.startswith("live:"):
             cfg = _live_media(json.loads(choice[5:]), preset_dir, log)
             if cfg:
                 live_map[s["i"]] = cfg
+            continue
+        if choice and choice.startswith("plugin:"):
+            plugins[s["i"]] = choice
             continue
         path = resolve_wallpaper(choice, s, preset_dir=preset_dir)
         if path and Path(path).exists():
@@ -1022,6 +1107,8 @@ def apply_wallpapers(d, log, preset_dir=None, undo=False):
               " d.writeConfig('Image', p);" + ("" if undo else " d.writeConfig('FillMode', 2);") + " }")
         plasma_js(js)
         log(f"Wallpaper set on {len(mapping)} screen(s)")
+    if plugins:
+        _plugin_wallpapers(plugins, log)
     if live_map:
         from . import live
         for i, cfg in live_map.items():
@@ -1033,11 +1120,27 @@ def apply_wallpapers(d, log, preset_dir=None, undo=False):
     if lock and Path(lock).exists():
         kwrite("kscreenlockerrc", grp, "Image", "file://" + lock)
         kwrite("kscreenlockerrc", grp, "PreviewImage", "file://" + lock)
+        if _lock_type() != "org.kde.image":
+            kwrite("kscreenlockerrc", ["Greeter"], "WallpaperPlugin", "org.kde.image")
         log("Lock screen image set")
     elif undo and not d.get("lockscreen") and current_lockscreen():   # it had never been changed back then
         kwrite("kscreenlockerrc", grp, "Image", None)
         kwrite("kscreenlockerrc", grp, "PreviewImage", None)
         log("Lock screen image back to Plasma's own")
+
+def _plugin_wallpapers(choices, log):
+    now, todo = current_wallpapers(), {}
+    for i, choice in choices.items():
+        w = json.loads(choice[len("plugin:"):])
+        if not any((b / "plasma/wallpapers" / w["plugin"]).exists() for b in [USER_SHARE] + SYS_SHARE):
+            log(f"Not installed: wallpaper type {w['plugin']}, screen {i + 1} keeps its wallpaper")
+        elif now.get(i) != choice:
+            todo[str(i)] = w
+    if todo:
+        plasma_js("const m=" + json.dumps(todo) + "; for (const d of desktops()) { const w = m[String(d.screen)]; if (!w) continue;"
+                  " d.wallpaperPlugin = w.plugin; for (const g in w.config) { d.currentConfigGroup = ['Wallpaper', w.plugin].concat(g.split(']['));"
+                  " for (const k in w.config[g]) d.writeConfig(k, w.config[g][k]); } d.reloadConfig(); }")
+        log(f"Wallpaper set on {len(todo)} screen(s)")
 
 # ---------------------------------------------------------------- presets that move between computers
 USER_SHARE = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
@@ -1492,7 +1595,13 @@ def apply_wobbly(t, log):
     name = "custom" if w.get("advanced") else WOBBLY_SETS[max(0, min(4, int(w.get("level", 0))))][0].lower()
     log(f"Wobbly windows: {name}" if on else "Wobbly windows: off")
 
-def apply_terminal(preset, log):
+def _own_theme(d, look):
+    """What a preset leaves open stays as it is, except what the look in use brought: that goes back."""
+    now, brought = theme_of(current_theme_state()), look.data.get("theme") or {} if look else {}
+    back = [k for k in ("icons", "cursor", "plasma_style", "decoration") if not d.get(k) and look and now[k] == brought.get(k)]
+    return {**d, **{k: look.theme[k] for k in back}}
+
+def apply_terminal(preset, log, look=None):
     t, sh = preset.data["terminal"], preset.data["shell"]
     kdir = CFG / "kitty"
     kdir.mkdir(parents=True, exist_ok=True)
@@ -1510,8 +1619,9 @@ def apply_terminal(preset, log):
                     shutil.copy2(f, tgt)
             log("Your saved kitty config restored")
         conf = kdir / "kitty.conf"
-        if not (src / "kitty.conf").exists() and conf.exists() and "Rice Studio" in conf.read_text(errors="ignore")[:200]:
-            conf.unlink()   # there was none back then: remove the one we generated
+        text = rawconf.text_of(conf)
+        if not (src / "kitty.conf").exists() and text and ("Rice Studio" in text[:200] or look and look.family and look.family in text.lower()):
+            conf.unlink()   # there was none back then: remove the one we generated, or the one of the look that leaves
             log("kitty: back to its own defaults")
     else:
         conf = kdir / "kitty.conf"
@@ -1538,28 +1648,35 @@ def _fetch_hook(preset, log, undo=False):
     except Exception as e:
         log(f"Could not set what new terminals show: {e}")
 
-def apply_shell(preset, log, undo=False):
+def apply_shell(preset, log, undo=False, look=None):
+    """look: the look that leaves (see watch.Before), its lines in .zshrc leave with it."""
+    from . import shellrc
     sh = preset.data["shell"]
     if sh.get("mode") == "raw":
         cli = preset.path / "cli"
         present = json.loads((cli / "present.json").read_text()) if (cli / "present.json").exists() else []
         for name, tgt in (("zshrc", HOME / ".zshrc"), ("starship.toml", CFG / "starship.toml")):
-            if name in present:
+            ours = "Rice Studio" in rawconf.text_of(tgt)[:400]
+            if name == "zshrc" and not preset.is_backup and (name in present or ours):
+                shellrc.put(rawconf.text_of(cli / name), rawconf.text_of(cli / "zshrc.base"), log, look)
+            elif name == "zshrc" and name in present:
+                shellrc.restore(cli)
+            elif name in present:
                 shutil.copy2(cli / name, tgt)
-            elif tgt.exists() and "Rice Studio" in tgt.read_text(errors="ignore")[:400]:
+            elif ours:
                 tgt.unlink()  # this preset had no such file - remove the one we generated
+            elif name == "zshrc":
+                shellrc.leave(look)
         log("Your saved shell files restored")
         _fetch_hook(preset, log, undo)
         return
     (CFG / "starship.toml").write_text(starship_toml(sh, preset.data["terminal"]["colors"]))
     if sh.get("zsh"):
-        z = HOME / ".zshrc"
-        src = (RES / "zshrc").read_text()
-        if z.exists() and "Rice Studio" not in z.read_text(errors="ignore")[:400] and "rice edition" not in z.read_text(errors="ignore")[:200]:
-            shutil.copy2(z, HOME / f".zshrc.before-rice-studio")
-        z.write_text("# Managed by Rice Studio\n" + src)
+        shellrc.put(shellrc.template(), log=log, look=look)
         if not find_zsh():
             log("Note: zsh is not installed yet: " + install_hint("zsh"))
+    else:
+        shellrc.leave(look)
     _fetch_hook(preset, log)
     log(f"Prompt: {sh.get('prompt', 'informative')}")
 
@@ -1569,24 +1686,32 @@ def _apply_fetch(preset, log, undo=False):
     if undo and not preset.data.get("start_hook", True):
         fetch.remove_start_hook(log)
 
-def missing_parts(preset):
-    """Parts this preset has nothing saved for: applying it leaves them as they are."""
+def missing_parts(preset, look=None):
+    """Parts this preset has nothing saved for: applying it leaves them as they are. look: what the desktop was like before
+    the look in use (see watch.Before). A part that look changed goes back to how it was before it."""
     d, k = preset.data, preset.data["desktop"]
     panels = (d.get("layout") or {}).get("captured") or (k.get("global_theme") and k.get("global_layout"))
-    return {p for p, saved in (("layout", panels), ("fetch", d.get("fetch"))) if not saved}
+    return {p for p, there in (("layout", panels or look and look.own_panels()), ("fetch", d.get("fetch")),
+                               ("system", d.get("system") or k.get("global_theme") or look)) if not there}
 
 def apply(preset, parts=None, log=print, restore_point=True):
-    parts = set(parts or PARTS)
-    if preset.data["terminal"].get("mode") == "raw" or preset.data["shell"].get("mode") == "raw":
-        pass
-    parts -= missing_parts(preset)
+    from . import watch
+    with watch.applying(log):
+        return _apply(preset, set(parts or PARTS), log, restore_point)
+
+def _apply(preset, parts, log, restore_point):
+    from . import details, watch
+    known = watch.before()
+    look, point = known or watch.guess(), None      # the look in use: what it brought leaves with it
+    parts -= missing_parts(preset, look)
     if restore_point:
         log("Saving a restore point first…")
-        make_restore_point(f"Before applying {preset.name}")
+        point = make_restore_point(f"Before applying {preset.name}")
     errors = []
     d = preset.data["desktop"]
-    if parts & {"theme", "layout"}:
+    if parts & {"theme", "layout", "system"}:
         try:
+            details.install(preset, log)
             ensure_assets(preset, log, layout="layout" in parts)
         except Exception as e:
             log(f"Could not install everything this preset uses: {e}")
@@ -1598,25 +1723,39 @@ def apply(preset, parts=None, log=print, restore_point=True):
             errors.append(f"Global theme: {e}")
             log(f"Problem with the global theme: {e}")
     undo = preset.is_backup or preset.data.get("builtin") == "original"
-    steps = [("layout", lambda: apply_layout(preset, log)),  # first: it replaces wallpaper config too
-             ("wallpaper", lambda: apply_wallpapers(preset.data["desktop"], log, preset.path, undo)),
-             ("theme", lambda: apply_theme(preset.data["desktop"], log)),
-             ("terminal", lambda: apply_terminal(preset, log)),
-             ("shell", lambda: apply_shell(preset, log, undo)),
-             ("fetch", lambda: _apply_fetch(preset, log, undo))]
-    for part, fn in steps:
-        if part in parts:
+    panels = preset if (preset.path / "layout" / APPLETSRC.name).exists() or not (look and look.point) else look.point
+    change = []
+    def first():
+        change.append(details.Change(preset, parts, look, exact=preset.is_backup))
+        change[0].first(log)
+    steps = [("system", True, first),       # always: some of what a look changed belongs to other parts
+             ("layout", "layout" in parts, lambda: apply_layout(panels, log, kwin=panels is preset)),  # it replaces wallpaper config too
+             ("wallpaper", "wallpaper" in parts, lambda: apply_wallpapers(d, log, preset.path, undo)),
+             ("theme", "theme" in parts, lambda: apply_theme(_own_theme(d, look), log)),
+             ("terminal", "terminal" in parts, lambda: apply_terminal(preset, log, look)),
+             ("shell", "shell" in parts, lambda: apply_shell(preset, log, undo, look)),
+             ("fetch", "fetch" in parts, lambda: _apply_fetch(preset, log, undo)),
+             ("system", True, lambda: change and change[0].last(log)),
+             ("system", parts & {"system", "layout", "terminal"}, lambda: details.sync_effects(log)),
+             ("system", True, lambda: watch.after_apply(preset, parts, known, point))]
+    for part, on, fn in steps:
+        if on:
             try:
                 fn()
             except Exception as e:
                 errors.append(f"{PARTS[part][0]}: {e}")
                 log(f"Problem with {PARTS[part][0].lower()}: {e}")
-    if not preset.is_backup:
-        (STATE / "current").write_text(preset.id)
-    elif "in_use" in preset.data:
-        (STATE / "current").write_text(preset.data["in_use"] or "")
+    if not preset.is_backup or "in_use" in preset.data:
+        set_current(preset.data["in_use"] if preset.is_backup else preset.id)
     log("Done" if not errors else f"Done with {len(errors)} problem(s)")
     return errors
+
+def launcher_path():
+    """The rice-studio command, for what runs it later: the schedule, the background check, a terminal."""
+    return shutil.which("rice-studio") or str(Path(sys.argv[0]).resolve())
+
+def set_current(preset_id):
+    (STATE / "current").write_text(preset_id or "")
 
 def current_preset_id():
     f = STATE / "current"

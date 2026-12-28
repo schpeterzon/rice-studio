@@ -1,5 +1,5 @@
 """Cairo drawings: the multi-monitor desktop preview, the terminal preview and the fetch thumbnails."""
-import getpass, json, math, os, socket
+import getpass, math, socket
 import cairo
 import gi
 gi.require_version("Pango", "1.0")
@@ -117,19 +117,16 @@ def draw_desktop(cr, W, H, preset, screen_list=None, layout=None, dark_bg=True, 
         # wallpaper
         wall = d.get("wallpaper", {})
         choice = wall.get("screens", {}).get(str(s["i"])) or wall.get("all")
-        surf = _image(core.resolve_wallpaper(choice, s, preset_dir=getattr(preset, "path", None)))
+        folder = getattr(preset, "path", None)
+        own = next((desk["own"] for desk in (layout or {}).get("desktops", []) if desk["screen"] == s["i"]), None)
+        surf = None if own else _image(core.resolve_wallpaper(choice, s, preset_dir=folder))
         if surf:
             paint_cover(cr, surf, x, y, w, h)
         else:
             cr.set_source_rgba(*hex2rgb(sc["view"]))
             cr.paint()
-            msg = "No wallpaper"
-            if choice and choice.startswith("live:"):
-                try:
-                    lc = json.loads(choice[5:])
-                    msg = "Live ASCII · " + (lc.get("Scene") if lc.get("Mode") == "scene" else os.path.basename(os.path.dirname(lc.get("Anim") or "")) or os.path.basename(lc.get("Video") or "video"))
-                except ValueError:
-                    pass
+            msg = (core.plugin_name("plasmoids", own, folder) if own else
+                   core.wallpaper_name(choice, folder) if (choice or "").startswith(("live:", "plugin:")) else "No wallpaper")
             text(cr, msg, x + w / 2, y + h / 2 - 8, max(8, h * 0.05), sc["window_fg"], align="center")
         ks = k  # px per logical pixel
         # desktop widgets

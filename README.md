@@ -5,7 +5,7 @@
 
 ### One click to a new desktop. One click back.
 
-Rice Studio is a desktop app for KDE Plasma 6. A preset holds your whole desktop: wallpapers, lock screen, colours, icons, panels, widgets, terminal, prompt and fetch. Applying one saves a restore point first, so you can try anything and lose nothing.
+Rice Studio is a desktop app for KDE Plasma 6. A preset holds your whole desktop: wallpapers, lock screen, colours, icons, fonts, sounds, panels, widgets, terminal, prompt and fetch. Applying one saves a restore point first, so you can try anything and lose nothing.
 
 [Start](#start) · [Four looks](#the-four-looks) · [Rice Studio](#rice-studio) · [Live wallpapers](#live-ascii-wallpapers) · [Wallpapers](#wallpapers) · [Fetch](#fetch) · [Terminal](#terminal-and-prompt) · [Undo](#undo) · [Reference](#reference)
 
@@ -92,6 +92,7 @@ src="docs/studio/restore.webp" width="50%" alt="The Restore points page: earlier
 - **Starts with what you have.** *Save current desktop* keeps it all, your kitty and zsh files byte for byte.
 - **Knows your monitors.** One wallpaper for each screen, in 21:9 where the screen is an ultrawide.
 - **Works with global themes.** WhiteSur, Breeze or any other, with its panel layout if you like.
+- **Keeps other people's rices.** Installed one? Save it as a preset, with its fonts, sounds, widgets and programs, and switch between it and your own desktop.
 - **Shapes your windows.** Opacity at rest and while moving, blur, wobble, corners, border, title bar.
 - **Travels.** Pictures, live wallpapers, themes and widgets come along to your next computer.
 - **Updates itself.** A banner shows what is new on GitHub and installs it.
@@ -228,12 +229,13 @@ src="docs/prompts/two-line.webp" width="50%" alt="Two-line prompt with a connect
 
 Trying things is only fun when you can take them back.
 
-- **Before** a preset is applied, a restore point saves the wallpapers, lock screen, colours, panels, widgets, terminal, shell and fetch.
+- **Before** a preset is applied, a restore point saves the wallpapers, lock screen, colours, fonts, sounds, panels, widgets, terminal, shell and fetch.
 - **Right after**, *Undo* is one click in the app, or `rice-studio restore` in a terminal.
 - **Later**, go back to any of the last 25. Star one to keep it for good.
 - **Always**, *My desktop (original)* is the desktop you had before the first launch.
+- **Even when it wasn't Rice Studio.** When another rice's installer or a global theme changes your desktop, Rice Studio notices, keeps the desktop from before and asks: go back, or save the new look as a preset?
 
-Your login shell is never changed. The panels disappear for a second or two on *Undo*, and when a preset brings its own: Plasma restarts its shell to load them.
+Your login shell is never changed, and lines you added to your `.zshrc` stay when you apply a preset. The panels disappear for a second or two on *Undo*, and when a preset brings its own: Plasma restarts its shell to load them.
 
 ## <a href="#reference"><img src="docs/art/moon-9.svg" width="30" height="30" align="absmiddle" alt=""></a>&nbsp;Reference
 
@@ -296,10 +298,13 @@ rice-studio                         open the app
 rice-studio list                    list presets (* = in use)
 rice-studio apply NAME              apply a preset
             --no-layout             … but leave panels and widgets alone
-            --only=wallpaper,theme,terminal,shell,fetch,layout
+            --only=wallpaper,theme,system,layout,terminal,shell,fetch
+                                    … or only some parts (system: fonts, sounds, effects, …)
 rice-studio snapshot NAME           save the current desktop as a preset
 rice-studio restore                 go back to the latest restore point
 rice-studio restore-points          list restore points
+rice-studio check                   has something else changed the look? Then keep the desktop from before
+rice-studio watch [on|off]          do that by itself in the background
 
 rice-studio live                    list scenes and conversions
 rice-studio live NAME               use a scene, a conversion or a video file
@@ -331,6 +336,24 @@ Rice Studio looks at GitHub when it starts. If the branch you installed from has
 - It uses the folder you ran `setup.sh` in. If that folder is gone, the new version is downloaded from GitHub instead.
 - A clean checkout is moved forward and installed. If you changed files in it, the new version is installed from a temporary copy and your folder stays as it is.
 - Presets, restore points and settings are kept. If the live wallpaper plugin changed, Plasma loads it after a restart or the next login.
+</details>
+
+<details>
+<summary><b>Looks from elsewhere</b></summary>
+<br>
+
+The installer of another rice, or a global theme from System Settings, changes your desktop without Rice Studio. When a new look comes in that way, the desktop from before it is kept as a restore point, and the app asks what you want:
+
+- **Go back to how it was** puts back wallpapers, colours, icons, fonts, sounds, panels, widgets, terminal and shell, and also the splash screen, window effects, shortcuts and app style. Programs that belong to the look are stopped. Other settings you changed in the meantime stay.
+- **Save as a preset…** keeps the look with everything it needs: themes, icons, widgets, effects and programs. You can switch to it later, even after it has been uninstalled.
+- **Keep it, don't ask again** leaves everything as it is.
+
+Rice Studio looks in the background, a minute or two after the last change. You can turn that off under *Restore points*, or with `rice-studio watch off`. It then only looks while you use it.
+
+- **Files stay.** Going back turns a look off. Its files stay on your computer until you run its own uninstaller.
+- **Your account only.** The login screen and other things that need an administrator password are not saved and not put back.
+- **Presets with programs.** A saved look can contain programs. When they aren't on your computer, the app lists them before it installs them. Only apply such a preset if you trust where it comes from.
+- **Before you share one**, look through its folder in `~/.local/share/rice-studio/presets`. Some rices keep notes about your earlier desktop among their files.
 </details>
 
 <details>
@@ -372,6 +395,8 @@ rice-studio/
 │   ├── ricestudio/         core.py (presets, restore points) · render.py (previews) · app.py
 │   │                       live.py · asciiart.py · fetch.py · app_ascii.py
 │   │                       looks.py (ready-made looks, fetch logos and fonts) · lightdark.py
+│   │                       details.py (fonts, sounds, effects, programs) · watch.py (looks from elsewhere)
+│   │                       rawconf.py (KDE's settings files) · shellrc.py (your own .zshrc lines)
 │   ├── data/ascii/         engine/ (draws the scenes) · plasma/ (the wallpaper plugin)
 │   ├── data/fetch/         logos/ · fonts/ (for the ready-made fetches)
 │   ├── bin/                rice-studio (app and command line) · rice-fetch

@@ -3,10 +3,12 @@
 
   rice-studio                     open the app
   rice-studio list                list presets
-  rice-studio apply NAME [--no-layout] [--only=wallpaper,theme,layout,terminal,shell,fetch]
+  rice-studio apply NAME [--no-layout] [--only=wallpaper,theme,system,layout,terminal,shell,fetch]
   rice-studio snapshot NAME       save the current desktop as a preset
   rice-studio restore             go back to the latest restore point
   rice-studio restore-points      list restore points
+  rice-studio check               has something else, like another rice's installer, changed the look? Then keep the way back
+  rice-studio watch [on|off]      do that by itself in the background
   rice-studio live …              live ASCII wallpapers      (rice-studio live help)
   rice-studio ascii convert FILE  picture/GIF/video → ASCII animation
   rice-studio fetch …             fastfetch logo, animation and info lines
@@ -79,6 +81,21 @@ def cli(argv):
         if argv[1:2] in (["help"], ["-h"], ["--help"]):
             print(cli_ascii.HELP); return 0
         return cli_ascii.main(cmd, argv[1:])
+    if cmd in ("check", "watch"):
+        from ricestudio import watch
+        if cmd == "check":
+            watch.check(wait="--wait" in argv)
+            look = watch.outside()
+            if "--wait" not in argv:
+                print(f"{look.name} is in use, set up {look.data['since'].replace('T', ' ')}. rice-studio restore goes back" if look
+                      else "Nothing else has changed your desktop's look")
+            return 0
+        on = watch.set_up(core.launcher_path(), {"on": True, "off": False}.get(argv[1] if len(argv) > 1 else None))
+        if on:
+            watch.check()
+        print("Rice Studio notices when something else changes your desktop's look" if on else
+              "Rice Studio only looks for changes from outside when you use it")
+        return 0
     if cmd not in ("-h", "--help", "help"):
         core.ensure_builtins()  # first run: built-in looks + snapshot of the original desktop
     if cmd in ("-h", "--help", "help"):
@@ -97,6 +114,10 @@ def cli(argv):
             rp = False
             if p and p.id == core.current_preset_id():
                 return 0
+            from ricestudio import watch
+            watch.check()
+            if look := watch.outside():
+                print(f"{look.name} is in use, so the schedule waits"); return 0
         else:
             if len(argv) < 2:
                 print("usage: rice-studio apply NAME"); return 2
@@ -120,7 +141,10 @@ def cli(argv):
             render.render_preview_png(p, p.path / "preview.png")
         except Exception:
             pass
-        print(f"Saved preset: {p.name}"); return 0
+        print(core.saved_text(p)); return 0
+    if cmd in ("restore-points", "restore"):
+        from ricestudio import watch
+        watch.check()       # the way back from what something else has just changed is a restore point as well
     if cmd == "restore-points":
         for b in core.list_backups():
             print(b.data["created"].replace("T", " "), "-", b.data.get("description", ""))

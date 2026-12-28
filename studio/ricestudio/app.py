@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import app_ascii, core, fetch, lightdark, looks, palettes, render, skin, update
+from . import app_ascii, core, details, fetch, lightdark, looks, palettes, render, skin, update, watch
 
 APP_ID = "dev.rice.Studio"
 
@@ -153,7 +153,7 @@ class PresetCard(Gtk.Box):
         tags.append("Own kitty config" if d["terminal"].get("mode") == "raw" else d["terminal"]["colors"].get("name", "Custom"))
         tags.append(core.color_schemes().get(d["desktop"].get("colorscheme") or "", {}).get("name", d["desktop"].get("colorscheme") or ""))
         for t in tags[:3]:
-            chips.append(label(t, ("chip",)))
+            chips.append(label(t, ("chip",), ellipsize=3))
         body.append(chips)
 
         row = Gtk.Box(spacing=6, margin_top=6)
@@ -190,7 +190,7 @@ class Editor(Adw.NavigationPage):
         self.orig = preset
         self.work = core.Preset.__new__(core.Preset)
         self.work.path, self.work.data = preset.path, copy.deepcopy(preset.data)
-        self.dirty = False
+        self.dirty = self.new_system = False
         self.fetch_view, self.fetch_wait, self.fetch_job, self.fetch_off = None, None, None, None
         self.set_can_pop(False)
 
@@ -387,18 +387,12 @@ class Editor(Adw.NavigationPage):
         own = d["wallpaper"].get("screens", {}).get(t)
         return own or d["wallpaper"].get("all"), not own
 
-    def _choice_name(self, choice):
-        if not choice:
-            return "None"
-        lib = {i["id"]: i["name"] for i in core.wallpaper_library()}
-        return lib.get(choice) or Path(choice.replace("file:", "")).name
-
     def _refresh_wall_selection(self):
         choice, inherited = self._current_wall_choice()
         for cid, b in self.wall_buttons.items():
             (b.add_css_class if cid == choice else b.remove_css_class)("selected")
         t = self.target.get_active_name()
-        self.wall_status.set_subtitle(self._choice_name(choice) + ("  (same as all screens)" if inherited and t not in ("all", "lock") else ""))
+        self.wall_status.set_subtitle(GLib.markup_escape_text(core.wallpaper_name(choice, self.work.path)) + ("  (same as all screens)" if inherited and t not in ("all", "lock") else ""))
         self.reset_screen.set_visible(t not in ("all", "lock") and not inherited)
 
     def _set_wall(self, choice):
@@ -543,7 +537,53 @@ class Editor(Adw.NavigationPage):
             dec_items.append((tuple(cur), cur[1].replace("__aurorae__svg__", "")))
         self._combo(g2, "Window borders", dec_items, tuple(cur) if cur else None, lambda v: setter("decoration")(list(v) if v else None))
         self._add(page, g2)
+        self._add(page, self._system_group())
         self._mark_mode()
+
+    def _system_group(self):
+        state = self.work.data.get("system")
+        g = Adw.PreferencesGroup(title=core.PARTS["system"][0], description=(
+            "Saved in this preset, along with window effects and the Konsole profile." if state else
+            "Not saved in this preset. Applying it leaves them as they are."))
+        for what, value in details.summary(state, self.work.path) if state else []:
+            r = Adw.ActionRow(title=what, subtitle=GLib.markup_escape_text(value))
+            r.add_css_class("property")
+            g.add(r)
+        bx = Gtk.Box(spacing=8, margin_top=8, halign=Gtk.Align.START)
+        take = Gtk.Button()
+        take.set_child(Adw.ButtonContent(icon_name="view-refresh-symbolic" if state else "document-save-symbolic",
+                                         label="Replace with my current ones" if state else "Save my current ones here"))
+        take.connect("clicked", lambda *_: self._take_system())
+        bx.append(take)
+        if state:
+            rem = Gtk.Button()
+            rem.set_child(Adw.ButtonContent(icon_name="user-trash-symbolic", label="Stop saving them"))
+            rem.add_css_class("destructive-action")
+            rem.connect("clicked", lambda *_: self._set_system(None))
+            bx.append(rem)
+        g.add(bx)
+        return g
+
+    def _take_system(self):
+        bg(details.capture, lambda state, err: self.win.toast(f"Could not read your settings: {err}") if err else self._set_system(state))
+
+    def _set_system(self, state):
+        """The files that belong to it are only copied or removed when the preset is saved."""
+        self.new_system = bool(state)
+        if state:
+            self.work.data["system"] = state
+        else:
+            self.work.data.pop("system", None)
+        self.changed()
+        self._fill_look()
+
+    def _save_system(self):
+        if self.new_system or not self.work.data.get("system"):
+            shutil.rmtree(self.work.path / "system", ignore_errors=True)
+        if self.new_system:
+            self.work.data["system"] = details.capture(self.work.path)
+            details.for_preset(self.work, watch.before())
+            self.new_system = False
 
     def _global_theme_group(self, d):
         themes = core.global_themes()
@@ -1039,7 +1079,8 @@ class Editor(Adw.NavigationPage):
         self._add(page, g)
         g2 = Adw.PreferencesGroup(title="Desktop widgets")
         for dsk in summ["desktops"]:
-            names = [w["name"] for w in dsk["widgets"]]
+            own = [core.plugin_name("plasmoids", dsk["own"], self.work.path)] if dsk["own"] else []     # a desktop that isn't KDE's
+            names = own + [w["name"] for w in dsk["widgets"]]
             r = Adw.ActionRow(title=f"Screen {dsk['screen'] + 1}", subtitle=GLib.markup_escape_text(" · ".join(names)) if names else "No widgets")
             r.add_prefix(Gtk.Image(icon_name="video-display-symbolic"))
             g2.add(r)
@@ -1091,6 +1132,10 @@ class Editor(Adw.NavigationPage):
 
     # ------------------------------------------------------------------ save / leave
     def save(self, apply=False):
+        try:
+            self._save_system()
+        except OSError as e:
+            self.win.toast(f"Could not save the fonts and sounds: {e}", timeout=8)
         self.orig.data = copy.deepcopy(self.work.data)      # the open tabs go on changing work.data
         self.orig.save()
         self.dirty = False
@@ -1170,17 +1215,20 @@ class Window(Adw.ApplicationWindow):
         menu.append_section(None, upd)
         hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
         tv.add_top_bar(hb)
-        self.banner = Adw.Banner(title="")
+        self.banner = Adw.Banner(title="", use_markup=False)
         tv.add_top_bar(self.banner)
         self.update_info = None
-        self.upd_banner = Adw.Banner(title="", button_label="Update…")
+        self.upd_banner = Adw.Banner(title="", use_markup=False, button_label="Update…")
         self.upd_banner.connect("button-clicked", lambda *_: self.ask_update())
         tv.add_top_bar(self.upd_banner)
-        self.fx_banner = Adw.Banner(title="")
+        self.fx_banner = Adw.Banner(title="", use_markup=False)
         self.fx_banner.connect("button-clicked", lambda *_: self.get_corners())
         tv.add_top_bar(self.fx_banner)
-        self.editor = self.corners = None
-        self.connect("notify::is-active", lambda *_: self.is_active() and self.check_corners())
+        self.look_banner = Adw.Banner(title="", use_markup=False, button_label="Choose…")
+        self.look_banner.connect("button-clicked", lambda *_: self.ask_look())
+        tv.add_top_bar(self.look_banner)
+        self.editor = self.corners = self.shown = None
+        self.connect("notify::is-active", lambda *_: self.is_active() and (self.check_corners(), self.check_look()))
         tv.set_content(self.stack)
 
         # presets
@@ -1214,7 +1262,7 @@ class Window(Adw.ApplicationWindow):
         skin.apply(value.get_boolean(), save=True)
 
     def toast(self, msg, button=None, cb=None, timeout=4):
-        t = Adw.Toast(title=msg, timeout=timeout)
+        t = Adw.Toast(title=msg, timeout=timeout, use_markup=False)
         if button:
             t.set_button_label(button)
             t.connect("button-clicked", lambda *_: cb())
@@ -1227,8 +1275,11 @@ class Window(Adw.ApplicationWindow):
         def work():
             for p in missing:
                 render.render_preview_png(p, p.path / "preview.png")
-        bg(work, lambda *_: (self.refresh(), self._debug_open()))
-        if update.auto_check() and not os.environ.get("RICE_STUDIO_SHOT"):
+        bg(work, lambda *_: (self.refresh(), self.check_look(), self._debug_open()))
+        if os.environ.get("RICE_STUDIO_SHOT"):
+            return
+        bg(lambda: watch.set_up(core.launcher_path()))
+        if update.auto_check():
             GLib.timeout_add_seconds(3, lambda: (self.check_updates(quiet=True), False)[1])
 
     # ------------------------------------------------------------------ rounded corners effect
@@ -1250,12 +1301,63 @@ class Window(Adw.ApplicationWindow):
 
     def get_corners(self):
         """Install or rebuild the effect in a terminal: it needs the password, and AUR helpers show what they build."""
-        cmd = f"{shlex.quote(launcher_path())} corners --yes; echo; read -p 'Press Enter to close' _"
+        cmd = f"{shlex.quote(core.launcher_path())} corners --yes; echo; read -p 'Press Enter to close' _"
         for term in (["kitty"], ["konsole", "-e"]):
             if shutil.which(term[0]):
                 subprocess.Popen(term + ["sh", "-c", cmd], start_new_session=True)
                 return
         self.toast("No terminal found. Run “rice-studio corners” in one")
+
+    # ------------------------------------------------------------------ a look from outside
+    def check_look(self, again=True):
+        """Has something else, like the installer of another rice, changed the look? Checked whenever the window gets the
+        focus. While settings are still changing it waits and looks again."""
+        if self.busy:
+            return
+        def work():
+            still = watch.quiet()
+            if still:
+                watch.check(lambda m: None)
+            return still, watch.outside(), core.current_preset_id()
+        def done(res, err):
+            if err or self.busy:
+                return
+            still, look, current = res
+            new = bool(look and not look.data.get("seen"))
+            if new:
+                self.look_banner.set_title(f"Your desktop has a new look from outside Rice Studio: {look.name}")
+            self.look_banner.set_revealed(new)
+            if current != self.shown:
+                self.refresh()
+            if not still and again:
+                GLib.timeout_add_seconds(40, lambda: (self.check_look(again=False), False)[1])
+        bg(work, done)
+
+    def ask_look(self):
+        look = watch.outside()
+        if not look or self.busy:
+            self.look_banner.set_revealed(False)
+            return
+        since = datetime.fromisoformat(look.data["since"])
+        dlg = Adw.AlertDialog(heading=f"{look.name} is in use", body=(
+            f"It was set up outside Rice Studio on {since:%A %d %B, %H:%M}. How your desktop was before that is saved as a restore point.\n\n"
+            "Saved as a preset, you can switch between both looks at any time. Going back doesn't uninstall anything."))
+        for rid, text in (("later", "Not now"), ("back", "Go back to how it was"), ("keep", "Keep it, don't ask again"), ("save", "Save as a preset…")):
+            dlg.add_response(rid, text)
+        dlg.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("save")
+        dlg.set_close_response("later")
+        def resp(d, r):
+            if r == "save":
+                self.ask_snapshot(look.name)
+            elif r == "keep":
+                bg(watch.keep, lambda *_: self.check_look(again=False))
+            elif r == "back":
+                point = core.BACKUPS / (look.data.get("from") or "-")
+                self.do_apply(core.Preset(point) if point.exists() else look.point, list(core.PARTS),
+                              label_done=f"Back to how it was before {look.name}")
+        dlg.connect("response", resp)
+        dlg.present(self)
 
     # ------------------------------------------------------------------ updates from GitHub
     def check_updates(self, quiet=False):
@@ -1369,9 +1471,9 @@ class Window(Adw.ApplicationWindow):
         sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         clamp = Adw.Clamp(maximum_size=1500, tightening_threshold=1200)
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=18, margin_bottom=24, margin_start=18, margin_end=18)
-        cur = core.find_preset(core.current_preset_id() or "") if core.current_preset_id() else None
+        self.shown = core.current_preset_id()
         col.append(label("Your looks", ("title-2",)))
-        col.append(label("Each preset is a whole desktop: wallpapers, colours, icons, panels and widgets, terminal, prompt and fetch. "
+        col.append(label("Each preset is a whole desktop: wallpapers, colours, icons, fonts, panels and widgets, terminal, prompt and fetch. "
                          "Applying one always saves a restore point first, so you can go back.", ("dim-label",), wrap=True))
         fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=16, row_spacing=16, max_children_per_line=5,
                          min_children_per_line=1, margin_top=12, homogeneous=True, valign=Gtk.Align.START)
@@ -1388,15 +1490,28 @@ class Window(Adw.ApplicationWindow):
         if self.busy:
             self.toast("Still applying the previous preset…")
             return
-        dlg = Adw.AlertDialog(heading=f"Apply “{preset.name}”?",
-                              body="A restore point of your current desktop is saved first.")
+        # what another look has changed goes back to how it was before it, also where the preset has nothing saved
+        bg(lambda: (watch.before() or watch.guess(), details.new_programs(preset)),
+           lambda res, err: self._ask_apply(preset, *(res or (None, []))))
+
+    def _ask_apply(self, preset, look, programs):
+        body = "A restore point of your current desktop is saved first."
+        if programs:
+            more = f" and {len(programs) - 4} more" if len(programs) > 5 else ""
+            body += (f"\n\nIt also installs programs that are saved in it: {', '.join(programs[:4] if more else programs)}{more}. "
+                     "Only apply it if you trust where it comes from.")
+        dlg = Adw.AlertDialog(heading=f"Apply “{preset.name}”?", body=body)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         checks = {}
-        missing = core.missing_parts(preset)
+        missing, unsaved, state = core.missing_parts(preset, look), core.missing_parts(preset), preset.data.get("system")
         lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         lb.add_css_class("boxed-list")
         for pid, (title, sub) in core.PARTS.items():
-            row = Adw.ActionRow(title=title, subtitle="Not saved in this preset" if pid in missing else sub)
+            if pid in unsaved:
+                sub = "Not saved in this preset" + ("" if pid in missing else f". Goes back to how it was before {look.name}")
+            elif pid == "system" and state:
+                sub = " · ".join(f"{what}: {value}" for what, value in details.summary(state, preset.path))
+            row = Adw.ActionRow(title=title, subtitle=GLib.markup_escape_text(sub))
             cb = Gtk.CheckButton(active=pid not in missing, valign=Gtk.Align.CENTER)
             if pid in missing:
                 cb.set_sensitive(False)
@@ -1439,6 +1554,7 @@ class Window(Adw.ApplicationWindow):
             if self.stack.get_visible_child_name() in ("restore", "fetch"):     # what these show can be different now
                 self._on_tab()
             self.check_corners()
+            self.check_look(again=False)
         bg(lambda: core.apply(preset, parts, log, restore_point), done)
 
     def undo_last(self):
@@ -1446,10 +1562,14 @@ class Window(Adw.ApplicationWindow):
         if bs:
             self.do_apply(bs[0], list(core.PARTS), restore_point=False, label_done="Back to how it was")
 
-    def ask_snapshot(self):
-        dlg = Adw.AlertDialog(heading="Save current desktop",
-                              body="Saves your wallpapers, colours, icons, panels, widgets, desktop icons, fetch, kitty and shell files exactly as they are now.")
-        entry = Gtk.Entry(text=f"My setup {datetime.now():%b %d}", activates_default=True)
+    def ask_snapshot(self, name=None):
+        look = watch.outside()
+        body = ("Saves your wallpapers, colours, icons, fonts, sounds, panels, widgets, desktop icons, fetch, kitty and shell files "
+                "exactly as they are now.")
+        if look and details.has_programs(look.family):
+            body += f" The files of {look.name} are saved too, so the preset still works after you uninstall it."
+        dlg = Adw.AlertDialog(heading="Save current desktop", body=body)
+        entry = Gtk.Entry(text=name or (look.name if look else f"My setup {datetime.now():%b %d}"), activates_default=True)
         dlg.set_extra_child(entry)
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("save", "Save")
@@ -1463,7 +1583,8 @@ class Window(Adw.ApplicationWindow):
                 p = core.capture_current(name)
                 render.render_preview_png(p, p.path / "preview.png")
                 return p
-            bg(work, lambda p, e: (self.toast(f"Could not save: {e}") if e else self.toast(f"Saved “{p.name}”"), self.refresh()))
+            bg(work, lambda p, e: (self.toast(f"Could not save: {e}" if e else core.saved_text(p)), self.refresh(),
+                                   self.check_look(again=False)))
         dlg.connect("response", resp)
         dlg.present(self)
 
@@ -1551,7 +1672,7 @@ class Window(Adw.ApplicationWindow):
             ts = datetime.fromisoformat(b.data["created"])
             r = Adw.ActionRow(title=GLib.markup_escape_text(b.data.get("description") or "Restore point"),
                               subtitle=ts.strftime("%A %d %B, %H:%M") + " · wallpapers, colours, panels, terminal, shell"
-                              + (", fetch" if b.data.get("fetch") else ""))
+                              + (", fetch" if b.data.get("fetch") else "") + (", fonts and sounds" if b.data.get("system") else ""))
             star = Gtk.ToggleButton(icon_name="starred-symbolic" if b.data.get("keep") else "non-starred-symbolic",
                                     active=bool(b.data.get("keep")), valign=Gtk.Align.CENTER, tooltip_text="Keep forever")
             star.add_css_class("flat")
@@ -1564,16 +1685,36 @@ class Window(Adw.ApplicationWindow):
             rb.set_child(Adw.ButtonContent(icon_name="edit-undo-symbolic", label="Restore"))
             rb.connect("clicked", lambda *_, b=b: self._confirm_restore(b))
             sv = icon_button("document-save-symbolic", "Turn into a preset", lambda b=b: self._backup_to_preset(b))
-            dl = icon_button("user-trash-symbolic", "Delete", lambda b=b: (core.delete(b), self.fill_restore()))
+            dl = icon_button("user-trash-symbolic", "Delete", lambda b=b: self._delete_point(b))
             for wdg in (star, sv, dl, rb):
                 r.add_suffix(wdg)
             g.add(r)
         page.add(g)
-        page._groups = [g]
+        g2 = Adw.PreferencesGroup(title="Looks from elsewhere", description="The installer of another rice or a global theme can change your whole "
+                                  "desktop. Rice Studio notices that and keeps the way back as a restore point.")
+        sw = Adw.SwitchRow(title="Notice it in the background", subtitle="Off: only checked while you use Rice Studio", active=not watch.OFF.exists())
+        sw.connect("notify::active", lambda r, _: bg(lambda on=r.get_active(): watch.set_up(core.launcher_path(), on)))
+        g2.add(sw)
+        page.add(g2)
+        page._groups = [g, g2]
+
+    def _delete_point(self, b):
+        done = lambda: (core.delete(b), self.fill_restore())
+        if b.id not in watch.needed():
+            done()
+            return
+        look = watch.before()
+        dlg = Adw.AlertDialog(heading="Delete this restore point?", body=f"It holds how your desktop was before {look.name if look else 'another look'}. "
+                              "Without it, switching to a preset can't bring back everything that look has changed.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("del", "Delete")
+        dlg.set_response_appearance("del", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.connect("response", lambda d, r: r == "del" and done())
+        dlg.present(self)
 
     def _confirm_restore(self, b):
         dlg = Adw.AlertDialog(heading="Go back to this restore point?",
-                              body="Everything returns to how it was at that moment, including panels and widgets. "
+                              body="Everything returns to how it was at that moment, including panels, widgets, fonts and sounds. "
                                    "Your current state is saved as a new restore point first.")
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("ok", "Restore")
@@ -1595,7 +1736,8 @@ class Window(Adw.ApplicationWindow):
         ids = [p.data.get("builtin") or p.id for p in presets]
         names = [p.name for p in presets]
         g = Adw.PreferencesGroup(title="Automatic switching",
-                                 description="Switch looks at set times. Scheduled switches change wallpapers, colours, terminal, prompt and fetch, never panels.")
+                                 description="Switch looks at set times. Scheduled switches change wallpapers, colours, terminal, prompt and fetch, "
+                                             "never panels, fonts or sounds. They wait while a look from outside Rice Studio is in use.")
         en = Adw.SwitchRow(title="Switch automatically", active=s["enabled"])
         g.add(en)
         page.add(g)
@@ -1647,7 +1789,7 @@ class Window(Adw.ApplicationWindow):
                      for h, m, dd in rows if ids]
             data = {"enabled": en.get_active(), "slots": sorted(slots, key=lambda x: x["time"])}
             try:
-                core.save_schedule(data, launcher_path())
+                core.save_schedule(data, core.launcher_path())
                 self.toast("Schedule saved" + (" and turned on" if data["enabled"] else " (switched off)"))
             except Exception as e:
                 self.toast(f"Could not save schedule: {e}")
@@ -1655,11 +1797,6 @@ class Window(Adw.ApplicationWindow):
         g3.add(save)
         page.add(g3)
         page._groups = [g, g2, g3]
-
-
-def launcher_path():
-    w = shutil.which("rice-studio")
-    return w or str(Path(sys.argv[0]).resolve())
 
 
 class App(Adw.Application):
@@ -1683,5 +1820,5 @@ def main():
     app = App()
     rc = app.run([sys.argv[0]])
     if getattr(app, "restart", False):
-        os.execv(sys.executable, [sys.executable, launcher_path()])
+        os.execv(sys.executable, [sys.executable, core.launcher_path()])
     return rc

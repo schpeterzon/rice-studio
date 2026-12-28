@@ -115,8 +115,13 @@ def choice_for(cfg):
 
 def set_wallpaper(cfg, screen=None, log=print, restore_point=True):
     """Switch screen (or every screen) to the ASCII plugin with these settings."""
+    from . import watch
     if not plugin_installed() or not plugin_current():
         install_plugin(log)
+    with watch.applying(log):
+        _set_wallpaper(cfg, screen, log, restore_point)
+
+def _set_wallpaper(cfg, screen, log, restore_point):
     if restore_point:
         log("Saving a restore point first…")
         core.make_restore_point("Before a live ASCII wallpaper")
@@ -146,7 +151,9 @@ def back_to_picture(log=print):
     js = (f"var n=0;for(const d of desktops()){{if(d.wallpaperPlugin!='{PLUGIN_ID}')continue;"
           f"d.currentConfigGroup=['Wallpaper','{PLUGIN_ID}','General'];"
           "d.wallpaperPlugin=String(d.readConfig('Before')||'org.kde.image');n++;}print(n);")
-    n = int(core.plasma_js(js).strip() or 0)
+    from . import watch
+    with watch.applying(log):
+        n = int(core.plasma_js(js).strip() or 0)
     log(f"Live wallpaper switched off on {n} screen(s)" if n else "No live wallpaper is on")
 
 
